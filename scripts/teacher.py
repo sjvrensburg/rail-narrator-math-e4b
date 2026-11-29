@@ -11,6 +11,13 @@ Subcommands:
               it answered. Makes exactly one paid call. Run this before any generation.
     generate  send every passage as the app would (one repair turn when the app's validator refuses),
               keep only answers the app accepts that also pass the prompt rules; write training rows.
+    generate-corpus  the same over every exported document of a split (train only), one rows file and
+              one log per document under data/out/teacher/.
+    merge     concatenate those rows into one training file.
+
+Resuming: every answered passage is logged as it finishes, and a run skips passages already in its
+log. A run stopped by Ctrl-C, a crash, or the account running out of credit (HTTP 402 stops the run
+at once) continues where it stopped when the same command is run again.
 
 Thinking: deepseek-flash thinks by default (effort high), ignores temperature while thinking, and bills
 reasoning as output. --thinking sets the mode explicitly (off, low, high, max) and is recorded on
@@ -74,6 +81,26 @@ def _teacher_messages(record: dict, data_dir: Path, guidance: str | None) -> lis
     return msgs
 
 
+class Fatal(Exception):
+    """An error every later request would meet too (no credit, bad key): stop the run."""
+
+
+# DeepSeek error codes (api-docs.deepseek.com/quick_start/error_codes).
+FATAL_HTTP = {401: "authentication failed", 402: "insufficient balance", 403: "forbidden"}
+
+
+def _balance(api_key: str) -> str:
+    """The account balance (a free call), for the operator to compare with the estimate."""
+    req = urllib.request.Request(BASE_URL + "/user/balance", headers={"Authorization": f"Bearer {api_key}"})
+    try:
+        with urllib.request.urlopen(req, timeout=30) as r:
+            data = json.load(r)
+    except Exception as e:  # informative only
+        return f"unknown ({e})"
+    infos = ", ".join(f"{b.get('total_balance')} {b.get('currency')}" for b in data.get("balance_infos", []))
+    return f"{infos or 'none'} (available: {data.get('is_available')})"
+
+
 def _body(messages: list[dict], thinking: str, max_tokens: int | None) -> dict:
     body = {"model": MODEL, "messages": messages, "stream": False}
     if thinking == "off":
@@ -98,6 +125,9 @@ def _call(messages: list[dict], api_key: str, thinking: str = "off",
                 resp = json.load(r)
             break
         except urllib.error.HTTPError as e:
+            if e.code in FATAL_HTTP:
+                raise Fatal(f"HTTP {e.code} ({FATAL_HTTP[e.code]}): "
+                            f"{e.read().decode(errors='replace')[:200]}") from e
             if e.code in (429, 500, 502, 503) and attempt < 5:
                 time.sleep(min(60, 2 ** attempt * 2))
                 continue
@@ -163,28 +193,35 @@ def _judge(res: dict, rec: dict, checker: AppChecker) -> tuple[str, list[str], l
     return v["spoken"], v["problems"], app_check.prompt_rule_problems(v["spoken"], rec)
 
 
-def cmd_generate(args) -> None:
-    """Ask the teacher as the app would, with the app's one repair turn; keep what the app accepts.
+def _done_ids(log_path: Path) -> set[str]:
+    """Passages already answered (kept or dropped) in an earlier run; failed requests are retried."""
+    if not log_path.exists():
+        return set()
+    done = set()
+    for ln in log_path.read_text(encoding="utf-8").splitlines():
+        if ln.strip():
+            row = json.loads(ln)
+            if "error" not in row:
+                done.add(row["id"])
+    return done
 
-    A first answer the app's validator refuses gets the app's repair message once (thinking as
-    before, as the app does). A row is kept only if the final answer is accepted by the app AND
-    passes the prompt rules the app does not test. The target is the answer as the app would
-    speak it (its cleaning applied); the student learns to give it first time.
+
+def _run(jobs: list[tuple[dict, Path, Path, Path]], args, api_key: str) -> int:
+    """Teach every (record, data_dir, out_path, log_path) job; returns the exit status.
+
+    Rows and log lines are appended as each passage finishes, so a stopped run loses nothing: run
+    the same command again and it continues (passages already in a log are skipped). A first answer
+    the app refuses gets the app's repair message once (thinking as before, as the app does). A row
+    is kept only if the app accepts the final answer AND it passes the prompt rules the app does not
+    test. The target is the answer as the app would speak it; the student learns to give it first time.
     """
-    records = _load(args.passages)
-    if args.ids:
-        wanted = set(args.ids.read_text().split())
-        records = [r for r in records if r["id"] in wanted]
-    if args.limit:
-        records = records[: args.limit]
-    api_key = _api_key()
-    data_dir = args.passages.parent
     guidance = args.guidance.read_text(encoding="utf-8") if args.guidance else None
     guidance_id = (f"{args.guidance.stem}@{hashlib.sha256(guidance.encode()).hexdigest()[:12]}"
                    if guidance else None)
-    args.out.parent.mkdir(parents=True, exist_ok=True)
     reasons, totals, outcome = Counter(), Counter(), Counter()
     lock = threading.Lock()
+    stop = threading.Event()
+    fatal: list[str] = []
     checker = AppChecker()
 
     def add_usage(res: dict) -> None:
@@ -196,7 +233,10 @@ def cmd_generate(args) -> None:
             totals["cost"] += _usage_cost(res["usage"])
             totals["calls"] += 1
 
-    def work(rec: dict) -> dict:
+    def work(job) -> dict:
+        rec, data_dir, _, _ = job
+        if stop.is_set():
+            return {"rec": rec, "skip": True}
         if not rec.get("images"):
             return {"rec": rec, "error": "no image"}
         messages = _teacher_messages(rec, data_dir, guidance)
@@ -215,50 +255,161 @@ def cmd_generate(args) -> None:
                     break
                 messages = [*messages, {"role": "assistant", "content": spoken},
                             {"role": "user", "content": prompt.repair_request(app_problems)}]
-        except Exception as e:  # network, auth, rate limit after retries: count and move on
+        except Fatal as e:
+            if not stop.is_set():
+                fatal.append(str(e))
+            stop.set()
+            return {"rec": rec, "skip": True}  # not logged: retried on the next run
+        except Exception as e:  # network or rate limit after retries: logged, retried on the next run
             print(f"{rec['id']}: request failed: {e}", file=sys.stderr)
-            return {"rec": rec, "error": "request failed", "attempts": attempts}
+            return {"rec": rec, "error": "request failed"}
         return {"rec": rec, "attempts": attempts}
 
-    kept = 0
-    log_all = args.log_all.open("w", encoding="utf-8") if args.log_all else None
-    with args.out.open("w", encoding="utf-8") as out, ThreadPoolExecutor(args.workers) as pool:
-        for r in pool.map(work, records):
-            rec = r["rec"]
-            if "error" in r:
-                reasons[r["error"]] += 1
-                continue
-            attempts = r["attempts"]
-            final = attempts[-1]
-            problems = final["app_problems"] + final["rule_problems"]
-            repaired = len(attempts) > 1
-            outcome[("repaired " if repaired else "first ") + ("kept" if not problems else "dropped")] += 1
-            meta = {"teacher": MODEL, "teacher_model": final["model"], "thinking": args.thinking,
-                    "guidance": guidance_id, "repaired": repaired,
-                    "usage": [a["usage"] for a in attempts], "prompt_version": prompt.VERSION}
-            if log_all:
-                log_all.write(json.dumps({"id": rec["id"], "attempts": attempts, "kept": not problems, **meta},
-                                         ensure_ascii=False) + "\n")
-            if problems:
-                for p in problems:
-                    reasons[p.split(":")[0].split(" (")[0].strip().rstrip(".")] += 1
-                continue
-            # Image paths are written relative to the OUTPUT file, which is where train_vlm.py resolves them.
-            images = [os.path.relpath(data_dir / rel, args.out.parent) for rel in rec.get("images", [])]
-            row = {**rec, "images": images, "target": final["spoken"], **meta}
-            if repaired:
-                row["first_reply"] = attempts[0]["spoken"]
-                row["first_problems"] = attempts[0]["app_problems"]
-            out.write(json.dumps(row, ensure_ascii=False) + "\n")
-            kept += 1
-    checker.close()
-    if log_all:
-        log_all.close()
-    n = max(1, len(records) - reasons["no image"] - reasons["request failed"])
-    print(f"kept {kept} / {len(records)}; {dict(outcome)}; dropped {dict(reasons)}", file=sys.stderr)
+    files: dict[Path, object] = {}
+
+    def handle(path: Path):
+        if path not in files:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            files[path] = path.open("a", encoding="utf-8")
+        return files[path]
+
+    kept = skipped = 0
+    t0 = time.monotonic()
+    try:
+        with ThreadPoolExecutor(args.workers) as pool:
+            for i, (job, r) in enumerate(zip(jobs, pool.map(work, jobs), strict=True), 1):
+                rec, data_dir, out_path, log_path = job
+                if r.get("skip"):
+                    skipped += 1
+                    continue
+                log = handle(log_path)
+                if "error" in r:
+                    reasons[r["error"]] += 1
+                    log.write(json.dumps({"id": rec["id"], "error": r["error"]}) + "\n")
+                    log.flush()
+                    continue
+                attempts = r["attempts"]
+                final = attempts[-1]
+                problems = final["app_problems"] + final["rule_problems"]
+                repaired = len(attempts) > 1
+                outcome[("repaired " if repaired else "first ") + ("kept" if not problems else "dropped")] += 1
+                meta = {"teacher": MODEL, "teacher_model": final["model"], "thinking": args.thinking,
+                        "guidance": guidance_id, "repaired": repaired,
+                        "usage": [a["usage"] for a in attempts], "prompt_version": prompt.VERSION}
+                if not problems:
+                    # Image paths are written relative to the OUTPUT file, where train_vlm.py resolves them.
+                    images = [os.path.relpath(data_dir / rel, out_path.parent) for rel in rec.get("images", [])]
+                    row = {**rec, "images": images, "target": final["spoken"], **meta}
+                    if repaired:
+                        row["first_reply"] = attempts[0]["spoken"]
+                        row["first_problems"] = attempts[0]["app_problems"]
+                    out = handle(out_path)
+                    out.write(json.dumps(row, ensure_ascii=False) + "\n")
+                    out.flush()
+                    kept += 1
+                else:
+                    for p in problems:
+                        reasons[p.split(":")[0].split(" (")[0].strip().rstrip(".")] += 1
+                # The log line is the resume marker: written after the row, so a crash between the
+                # two re-asks the passage rather than losing it.
+                log.write(json.dumps({"id": rec["id"], "attempts": attempts, "kept": not problems, **meta},
+                                     ensure_ascii=False) + "\n")
+                log.flush()
+                if i % 200 == 0:
+                    rate = (time.monotonic() - t0) / i
+                    print(f"  {i}/{len(jobs)}: kept {kept}; ${totals['cost']:.2f} at peak so far; "
+                          f"about {rate * (len(jobs) - i) / 60:.0f} min left", file=sys.stderr)
+    finally:
+        for f in files.values():
+            f.close()
+        checker.close()
+    answered = sum(outcome.values())
+    print(f"kept {kept} of {answered} answered; {dict(outcome)}; dropped {dict(reasons)}", file=sys.stderr)
     print(f"tokens: {dict((k, v) for k, v in totals.items() if k != 'cost')}; "
           f"cost ${totals['cost']:.4f} at peak (${totals['cost'] / 2:.4f} off-peak), "
-          f"${totals['cost'] / n:.6f} per passage at peak", file=sys.stderr)
+          f"${totals['cost'] / max(1, answered):.6f} per passage at peak", file=sys.stderr)
+    if fatal:
+        print(f"STOPPED: {fatal[0]}\n{skipped} passages not sent. Fix the cause (top up the balance, "
+              f"check the key) and run the same command again: it continues where it stopped.",
+              file=sys.stderr)
+        return 3
+    if reasons["request failed"]:
+        print(f"{reasons['request failed']} requests failed; run the same command again to retry them.",
+              file=sys.stderr)
+    return 0
+
+
+def cmd_generate(args) -> None:
+    records = _load(args.passages)
+    if args.ids:
+        wanted = set(args.ids.read_text().split())
+        records = [r for r in records if r["id"] in wanted]
+    if args.limit:
+        records = records[: args.limit]
+    log_path = args.log_all or args.out.with_suffix(".log.jsonl")
+    done = _done_ids(log_path)
+    jobs = [(r, args.passages.parent, args.out, log_path) for r in records if r["id"] not in done]
+    if done:
+        print(f"resuming: {len(done)} passages already answered, {len(jobs)} to go", file=sys.stderr)
+    sys.exit(_run(jobs, args, _api_key()))
+
+
+def cmd_generate_corpus(args) -> None:
+    """Teach every exported document of one split; per-document rows and logs; resumable."""
+    if args.split != "train" and not args.allow_split:
+        sys.exit(f"refusing split {args.split!r}: only train documents go to the teacher "
+                 f"(pass --allow-split to override deliberately).")
+    jobs, docs, already = [], 0, 0
+    for man in sorted(args.root.glob("*/manifest.json")):
+        doc_dir = man.parent
+        records = [r for r in _load(doc_dir / "passages.jsonl") if r.get("split") == args.split]
+        if not records:
+            continue
+        docs += 1
+        out_path = args.out_dir / f"{doc_dir.name}.jsonl"
+        log_path = args.out_dir / f"{doc_dir.name}.log.jsonl"
+        done = _done_ids(log_path)
+        already += len(done)
+        jobs += [(r, doc_dir, out_path, log_path) for r in records if r["id"] not in done]
+    if args.limit:
+        jobs = jobs[: args.limit]
+    api_key = _api_key()
+    est = len(jobs) * 0.0011
+    print(f"{docs} {args.split} documents exported in {args.root}; {already} passages already answered, "
+          f"{len(jobs)} to send (about ${est:.0f} at peak, ${est / 2:.0f} off-peak). "
+          f"Balance: {_balance(api_key)}", file=sys.stderr)
+    if args.dry_run or not jobs:
+        return
+    sys.exit(_run(jobs, args, api_key))
+
+
+def cmd_merge(args) -> None:
+    """Concatenate per-document rows into one training file, image paths re-based to it."""
+    n = 0
+    args.out.parent.mkdir(parents=True, exist_ok=True)
+    with args.out.open("w", encoding="utf-8") as out:
+        for f in sorted(args.out_dir.glob("*.jsonl")):
+            if f.name.endswith(".log.jsonl"):
+                continue
+            for row in _load(f):
+                if row.get("split") != args.split:
+                    sys.exit(f"{f}: row {row['id']} has split {row.get('split')!r}, not {args.split!r}")
+                row["images"] = [os.path.relpath((f.parent / rel).resolve(), args.out.parent.resolve())
+                                 for rel in row["images"]]
+                out.write(json.dumps(row, ensure_ascii=False) + "\n")
+                n += 1
+    print(f"{n} rows -> {args.out}", file=sys.stderr)
+
+
+def _teacher_args(g) -> None:
+    g.add_argument("--thinking", choices=THINKING, required=True,
+                   help="off, or the reasoning effort; required so the mode is never a silent default")
+    g.add_argument("--max-tokens", type=int, default=None,
+                   help="default 600 with thinking off, 16000 with thinking on")
+    g.add_argument("--workers", type=int, default=8)
+    g.add_argument("--limit", type=int, default=None)
+    g.add_argument("--guidance", type=Path, default=None,
+                   help="teacher-only guidance appended to the system text (config/teacher-guidance/)")
 
 
 def main() -> None:
@@ -267,22 +418,27 @@ def main() -> None:
     p = sub.add_parser("probe")
     p.add_argument("passages", type=Path)
     p.add_argument("--thinking", choices=THINKING, default="off")
-    g = sub.add_parser("generate")
+    g = sub.add_parser("generate", help="one passages.jsonl; resumable through its log")
     g.add_argument("passages", type=Path)
     g.add_argument("out", type=Path)
-    g.add_argument("--thinking", choices=THINKING, required=True,
-                   help="off, or the reasoning effort; required so the mode is never a silent default")
-    g.add_argument("--max-tokens", type=int, default=None,
-                   help="default 600 with thinking off, 16000 with thinking on")
-    g.add_argument("--workers", type=int, default=4)
-    g.add_argument("--limit", type=int, default=None)
-    g.add_argument("--guidance", type=Path, default=None,
-                   help="teacher-only guidance appended to the system text (config/teacher-guidance/)")
+    _teacher_args(g)
     g.add_argument("--ids", type=Path, default=None, help="file of passage ids to send (whitespace separated)")
     g.add_argument("--log-all", type=Path, default=None,
-                   help="also write every reply, kept or not, with its problems and reasoning")
+                   help="log of every answer, kept or not (default <out>.log.jsonl); also the resume record")
+    c = sub.add_parser("generate-corpus", help="every exported document of a split; resumable")
+    c.add_argument("root", type=Path, help="export root (rail-narrator-interpret-export --out)")
+    c.add_argument("--out-dir", type=Path, default=ROOT / "data/out/teacher")
+    c.add_argument("--split", default="train")
+    c.add_argument("--allow-split", action="store_true", help=argparse.SUPPRESS)
+    c.add_argument("--dry-run", action="store_true", help="count, estimate and show the balance; send nothing")
+    _teacher_args(c)
+    m = sub.add_parser("merge", help="per-document rows -> one training file")
+    m.add_argument("out", type=Path)
+    m.add_argument("--out-dir", type=Path, default=ROOT / "data/out/teacher")
+    m.add_argument("--split", default="train")
     args = ap.parse_args()
-    {"probe": cmd_probe, "generate": cmd_generate}[args.cmd](args)
+    {"probe": cmd_probe, "generate": cmd_generate, "generate-corpus": cmd_generate_corpus,
+     "merge": cmd_merge}[args.cmd](args)
 
 
 if __name__ == "__main__":

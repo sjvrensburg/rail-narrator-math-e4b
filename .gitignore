@@ -6,3 +6,4 @@ artifacts/
 data/out/
 *.gguf
 *.safetensors
+data/corpus/

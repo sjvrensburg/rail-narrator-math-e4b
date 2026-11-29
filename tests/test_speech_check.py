@@ -47,3 +47,9 @@ def test_length_limit_counts_spoken_notation():
     assert check(reading, layer=layer) == []  # a faithful reading of a dense formula passes
     essay = " ".join([reading] * 3)
     assert any(p.startswith("too long") for p in check(essay, layer=layer))
+
+
+def test_meta_words_the_document_uses_are_content():
+    layer = "the captured image under specific illumination is I(x, y)"
+    assert check("The captured image under this illumination is I of x and y.", layer=layer) == []
+    assert any(p.startswith("mentions") for p in check("As the image shows, the variance grows."))

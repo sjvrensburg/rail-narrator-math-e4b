@@ -62,5 +62,7 @@ class AppChecker:
 def prompt_rule_problems(spoken: str, record: dict) -> list[str]:
     """speech_check's rules from the prompt, without its length limit (the application's applies)."""
     return [p for p in speech_check.problems(spoken, display_equation=record["kind"] == "DisplayEquation",
-                                             text_layer=record["text_layer"])
+                                             text_layer=record["text_layer"],
+                                             context=record.get("context_before", "") + " "
+                                             + record.get("context_after", ""))
             if not p.startswith("too long")]

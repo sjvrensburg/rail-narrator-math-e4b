@@ -206,6 +206,17 @@ def _done_ids(log_path: Path) -> set[str]:
     return done
 
 
+def _make_row(rec: dict, data_dir: Path, out_path: Path, attempts: list[dict], meta: dict) -> dict:
+    """A training row: the passage, its final answer as the app speaks it, and how it was made."""
+    # Image paths are written relative to the OUTPUT file, where train_vlm.py resolves them.
+    images = [os.path.relpath(data_dir / rel, out_path.parent) for rel in rec.get("images", [])]
+    row = {**rec, "images": images, "target": attempts[-1]["spoken"], **meta}
+    if len(attempts) > 1:
+        row["first_reply"] = attempts[0]["spoken"]
+        row["first_problems"] = attempts[0]["app_problems"]
+    return row
+
+
 def _run(jobs: list[tuple[dict, Path, Path, Path]], args, api_key: str) -> int:
     """Teach every (record, data_dir, out_path, log_path) job; returns the exit status.
 
@@ -297,14 +308,9 @@ def _run(jobs: list[tuple[dict, Path, Path, Path]], args, api_key: str) -> int:
                         "guidance": guidance_id, "repaired": repaired,
                         "usage": [a["usage"] for a in attempts], "prompt_version": prompt.VERSION}
                 if not problems:
-                    # Image paths are written relative to the OUTPUT file, where train_vlm.py resolves them.
-                    images = [os.path.relpath(data_dir / rel, out_path.parent) for rel in rec.get("images", [])]
-                    row = {**rec, "images": images, "target": final["spoken"], **meta}
-                    if repaired:
-                        row["first_reply"] = attempts[0]["spoken"]
-                        row["first_problems"] = attempts[0]["app_problems"]
                     out = handle(out_path)
-                    out.write(json.dumps(row, ensure_ascii=False) + "\n")
+                    out.write(json.dumps(_make_row(rec, data_dir, out_path, attempts, meta),
+                                         ensure_ascii=False) + "\n")
                     out.flush()
                     kept += 1
                 else:
@@ -383,6 +389,39 @@ def cmd_generate_corpus(args) -> None:
     sys.exit(_run(jobs, args, api_key))
 
 
+def cmd_refilter(args) -> None:
+    """Rebuild every document's rows from its log under the current prompt rules. No API call.
+
+    The app's verdicts are stored in the log and kept as they are; only the prompt-rule checks
+    (rnmath.app_check.prompt_rule_problems) are applied again to each final answer.
+    """
+    before = after = 0
+    changed = Counter()
+    for log_path in sorted(args.out_dir.glob("*.log.jsonl")):
+        doc = log_path.name[: -len(".log.jsonl")]
+        doc_dir = args.root / doc
+        recs = {r["id"]: r for r in _load(doc_dir / "passages.jsonl")}
+        out_path = args.out_dir / f"{doc}.jsonl"
+        before += len(_load(out_path)) if out_path.exists() else 0
+        rows = []
+        for entry in _load(log_path):
+            if "error" in entry:
+                continue
+            attempts, final = entry["attempts"], entry["attempts"][-1]
+            rec = recs[entry["id"]]
+            rules = app_check.prompt_rule_problems(final["spoken"], rec)
+            if final["app_problems"] or rules:
+                continue
+            if not entry["kept"]:
+                changed["re-admitted: " + ", ".join(sorted({p.split(":")[0] for p in final["rule_problems"]}))] += 1
+            meta = {k: entry[k] for k in ("teacher", "teacher_model", "thinking", "guidance", "repaired",
+                                          "usage", "prompt_version")}
+            rows.append(_make_row(rec, doc_dir, out_path, attempts, meta))
+        out_path.write_text("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in rows), encoding="utf-8")
+        after += len(rows)
+    print(f"rows: {before} -> {after}; {dict(changed)}", file=sys.stderr)
+
+
 def cmd_merge(args) -> None:
     """Concatenate per-document rows into one training file, image paths re-based to it."""
     n = 0
@@ -432,13 +471,16 @@ def main() -> None:
     c.add_argument("--allow-split", action="store_true", help=argparse.SUPPRESS)
     c.add_argument("--dry-run", action="store_true", help="count, estimate and show the balance; send nothing")
     _teacher_args(c)
+    rf = sub.add_parser("refilter", help="rebuild rows from the logs under the current prompt rules; no API call")
+    rf.add_argument("root", type=Path, help="export root")
+    rf.add_argument("--out-dir", type=Path, default=ROOT / "data/out/teacher")
     m = sub.add_parser("merge", help="per-document rows -> one training file")
     m.add_argument("out", type=Path)
     m.add_argument("--out-dir", type=Path, default=ROOT / "data/out/teacher")
     m.add_argument("--split", default="train")
     args = ap.parse_args()
     {"probe": cmd_probe, "generate": cmd_generate, "generate-corpus": cmd_generate_corpus,
-     "merge": cmd_merge}[args.cmd](args)
+     "refilter": cmd_refilter, "merge": cmd_merge}[args.cmd](args)
 
 
 if __name__ == "__main__":

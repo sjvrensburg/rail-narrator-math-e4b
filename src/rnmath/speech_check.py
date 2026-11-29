@@ -57,7 +57,7 @@ def length_limit(text_layer: str, *, display_equation: bool) -> int:
     return max(limit, 70) if display_equation else limit
 
 
-def problems(narration: str, *, display_equation: bool, text_layer: str) -> list[str]:
+def problems(narration: str, *, display_equation: bool, text_layer: str, context: str = "") -> list[str]:
     """Rules the narration breaks. Empty list means it passes every mechanical check."""
     out: list[str] = []
     text = narration.strip()
@@ -72,7 +72,11 @@ def problems(narration: str, *, display_equation: bool, text_layer: str) -> list
         out.append("quotation marks")
     if "**" in text or any(_MARKDOWN_LINE.match(line) for line in text.splitlines()):
         out.append("markdown")
-    if _META.search(text):
+    # A meta word the document itself uses ("the captured image" in an imaging paper) is content,
+    # not a mention of the request's image or text layer.
+    own = (text_layer + " " + context).lower()
+    meta = [m.group(0) for m in _META.finditer(text) if m.group(0).lower() not in own]
+    if meta:
         out.append("mentions image, text layer or transcription")
     if _PREAMBLE.match(text):
         out.append("preamble")

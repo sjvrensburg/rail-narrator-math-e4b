@@ -8,3 +8,4 @@ data/out/
 *.safetensors
 data/corpus/
 .venv-*/
+unsloth_compiled_cache/

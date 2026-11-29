@@ -1,0 +1,48 @@
+# Smoke run: 6 optimiser steps (96 rows) to catch crashes and measure speed and memory. Not an adapter.
+# Hyperparameters for the Gemma-4-E4B interpreter (app default: MathMode.Interpret, image + text).
+# Loaded by train/train_vlm.py and eval/gate.py.
+# LoRA settings follow cavegemma-e4b/training/config_e4b.toml (r16, a32, the same regex).
+
+[model]
+# Local path written by scripts/fetch_base.sh. Same pinned revision as cavegemma-e4b, so both
+# adapters start from identical weights and the same chat template.
+base = "artifacts/base/gemma-4-E4B-it"
+max_seq_length = 3072          # PROVISIONAL: crop image tokens + text + a short reply; check in --prepare-only
+dtype = "bfloat16"
+attn_implementation = "sdpa"
+
+[lora]
+r = 16
+alpha = 32
+dropout = 0.0
+bias = "none"
+# Text decoder only: the vision and audio towers keep the stock mmproj valid.
+target_modules_regex = 'model\.language_model\.layers\.\d+\.(self_attn\.(q|k|v|o)_proj|mlp\.(gate|up|down)_proj)'
+
+[data]
+# Rows from scripts/teacher.py generate. Eval rows come from DIFFERENT documents (split by document).
+train_path = "data/out/targets-train.jsonl"
+eval_path = "data/out/targets-eval.jsonl"
+
+[train]
+output_dir = "artifacts/adapter-smoke"
+num_train_epochs = 2
+per_device_train_batch_size = 1
+gradient_accumulation_steps = 16
+learning_rate = 2e-4           # cavegemma's value; untested for this task
+lr_scheduler_type = "cosine"
+warmup_ratio = 0.05
+weight_decay = 0.01
+optim = "adamw_torch"
+bf16 = true
+gradient_checkpointing = true
+logging_steps = 1
+save_steps = 1000
+max_steps = 6
+save_total_limit = 3
+seed = 42
+
+# PROVISIONAL. Share of held-out passages whose narration passes every mechanical check
+# (rnmath.speech_check). Set from a baseline run of the stock model, then fixed.
+[gate]
+min_pass_rate = 0.90

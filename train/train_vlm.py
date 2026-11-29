@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import random
 import sys
 import tomllib
 from pathlib import Path
@@ -72,6 +73,100 @@ def encode(processor, record: dict, data_dir: Path, max_len: int) -> dict | None
     return {**{k: v for k, v in f.items()}, "labels": labels}
 
 
+def load_rows(processor, path: Path, max_len: int, label: str, sample: int | None = None,
+              seed: int = 0) -> list[tuple[dict, Path]]:
+    """Rows that fit max_seq_length, as (record, image dir). Each is encoded once here to check
+    its length and loss mask, then thrown away: tensors for every row would not fit in memory.
+    Training encodes them again, one at a time, through RowDataset. `sample` (smoke runs only)
+    keeps a seeded random subset before checking."""
+    if not (ROOT / path).exists():
+        print(f"{label}: no file at {path}; skipped")
+        return []
+    base = (ROOT / path).parent
+    rows = read_jsonl(ROOT / path)
+    if sample:
+        rows = random.Random(seed).sample(rows, min(sample, len(rows)))
+    kept, lengths, reply_lengths = [], [], []
+    for i, r in enumerate(rows):
+        ex = encode(processor, r, base, max_len)
+        if ex is not None:
+            kept.append((r, base))
+            lengths.append(ex["input_ids"].shape[1])
+            reply_lengths.append(int((ex["labels"] != -100).sum()))
+        if (i + 1) % 1000 == 0:
+            print(f"  {label}: {i + 1}/{len(rows)}", flush=True)
+    print(f"{label}: kept {len(kept)} / {len(rows)} (max_seq_length {max_len})")
+    if lengths:
+        q = sorted(lengths)
+        pct = {p: q[min(len(q) - 1, int(p / 100 * len(q)))] for p in (50, 90, 99)}
+        print(f"  tokens per example: p50 {pct[50]}, p90 {pct[90]}, p99 {pct[99]}, max {q[-1]}; "
+              f"reply tokens: mean {sum(reply_lengths) / len(reply_lengths):.0f}, "
+              f"max {max(reply_lengths)}")
+    return kept
+
+
+def prepare(processor, cfg: dict) -> tuple[list, list]:
+    """Train and eval rows, checked; prints the first example's loss-carrying tokens."""
+    max_len = cfg["model"]["max_seq_length"]
+    d = cfg["data"]
+    train_rows = load_rows(processor, Path(d["train_path"]), max_len, "train", d.get("sample"),
+                           cfg["train"]["seed"])
+    eval_rows = load_rows(processor, Path(d["eval_path"]), max_len, "eval", d.get("sample"),
+                          cfg["train"]["seed"])
+    if not train_rows:
+        sys.exit("no usable training rows: run scripts/teacher.py generate first")
+    ex = encode(processor, train_rows[0][0], train_rows[0][1], max_len)
+    idx = (ex["labels"][0] != -100).nonzero().flatten()
+    print("--- first example: tokens with loss (should be the narration only) ---")
+    print(repr(processor.tokenizer.decode(ex["input_ids"][0][idx[0]:]))[:300])
+    return train_rows, eval_rows
+
+
+def row_dataset(processor, rows: list[tuple[dict, Path]], max_len: int):
+    """A torch Dataset that encodes a row when the trainer asks, so only the current example's
+    image tensors are in memory."""
+    import torch
+
+    class RowDataset(torch.utils.data.Dataset):
+        def __len__(self) -> int:
+            return len(rows)
+
+        def __getitem__(self, i: int) -> dict:
+            record, base = rows[i]
+            ex = encode(processor, record, base, max_len)
+            if ex is None:  # checked in load_rows(); cannot change unless the files change mid-run
+                raise RuntimeError(f"{record['id']}: no longer encodes within max_seq_length")
+            return ex
+
+    return RowDataset()
+
+
+def collate_one(features: list[dict]) -> dict:
+    """Batch size 1: the example is already a dict of tensors with batch dimension 1."""
+    return dict(features[0])
+
+
+def training_args(cfg: dict, has_eval: bool, gradient_checkpointing: bool):
+    from transformers import TrainingArguments
+
+    t = cfg["train"]
+    return TrainingArguments(
+        output_dir=str(ROOT / t["output_dir"]),
+        num_train_epochs=t["num_train_epochs"],
+        max_steps=t.get("max_steps", -1),  # a smoke config sets a handful; -1 trains by epochs
+        per_device_train_batch_size=1,
+        gradient_accumulation_steps=t["gradient_accumulation_steps"],
+        learning_rate=t["learning_rate"], lr_scheduler_type=t["lr_scheduler_type"],
+        # transformers 5.x removed warmup_ratio; a float in [0, 1) as warmup_steps is a ratio.
+        warmup_steps=float(t["warmup_ratio"]), weight_decay=t["weight_decay"], optim=t["optim"],
+        bf16=t["bf16"], gradient_checkpointing=gradient_checkpointing,
+        gradient_checkpointing_kwargs={"use_reentrant": False},  # as cavegemma-e4b, on this box
+        logging_steps=t["logging_steps"], save_strategy="steps", save_steps=t["save_steps"],
+        save_total_limit=t["save_total_limit"], eval_strategy="epoch" if has_eval else "no",
+        report_to="none", seed=t["seed"], remove_unused_columns=False,
+    )
+
+
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--config", type=Path, default=ROOT / "config/train.toml")
@@ -83,96 +178,29 @@ def main() -> None:
 
     processor = AutoProcessor.from_pretrained(ROOT / cfg["model"]["base"])
     max_len = cfg["model"]["max_seq_length"]
-
-    def build(path: Path, label: str) -> list[tuple[dict, Path]]:
-        """Rows that fit max_seq_length, as (record, image dir). Each is encoded once here to check
-        its length and loss mask, then thrown away: tensors for every row would not fit in memory.
-        Training encodes them again, one at a time, through RowDataset."""
-        if not (ROOT / path).exists():
-            print(f"{label}: no file at {path}; skipped")
-            return []
-        base = (ROOT / path).parent
-        rows = read_jsonl(ROOT / path)
-        kept, lengths, reply_lengths = [], [], []
-        for i, r in enumerate(rows):
-            ex = encode(processor, r, base, max_len)
-            if ex is not None:
-                kept.append((r, base))
-                lengths.append(ex["input_ids"].shape[1])
-                reply_lengths.append(int((ex["labels"] != -100).sum()))
-            if (i + 1) % 1000 == 0:
-                print(f"  {label}: {i + 1}/{len(rows)}", flush=True)
-        print(f"{label}: kept {len(kept)} / {len(rows)} (max_seq_length {max_len})")
-        if lengths:
-            q = sorted(lengths)
-            pct = {p: q[min(len(q) - 1, int(p / 100 * len(q)))] for p in (50, 90, 99)}
-            print(f"  tokens per example: p50 {pct[50]}, p90 {pct[90]}, p99 {pct[99]}, max {q[-1]}; "
-                  f"reply tokens: mean {sum(reply_lengths) / len(reply_lengths):.0f}, "
-                  f"max {max(reply_lengths)}")
-        return kept
-
-    train_rows = build(Path(cfg["data"]["train_path"]), "train")
-    eval_rows = build(Path(cfg["data"]["eval_path"]), "eval")
-    if not train_rows:
-        sys.exit("no usable training rows: run scripts/teacher.py generate first")
-
-    sample = encode(processor, train_rows[0][0], train_rows[0][1], max_len)
-    idx = (sample["labels"][0] != -100).nonzero().flatten()
-    print("--- first example: tokens with loss (should be the narration only) ---")
-    print(repr(processor.tokenizer.decode(sample["input_ids"][0][idx[0]:]))[:300])
-
+    train_rows, eval_rows = prepare(processor, cfg)
     if args.prepare_only:
         return
 
     import torch
     from peft import LoraConfig, get_peft_model
-    from transformers import AutoModelForImageTextToText, Trainer, TrainingArguments
+    from transformers import AutoModelForImageTextToText, Trainer
 
     lcfg = cfg["lora"]
     model = AutoModelForImageTextToText.from_pretrained(
         ROOT / cfg["model"]["base"], dtype=torch.bfloat16, attn_implementation=cfg["model"]["attn_implementation"])
+    model.config.use_cache = False  # incompatible with gradient checkpointing
     model = get_peft_model(model, LoraConfig(
         r=lcfg["r"], lora_alpha=lcfg["alpha"], lora_dropout=lcfg["dropout"], bias="none",
         target_modules=lcfg["target_modules_regex"], task_type="CAUSAL_LM"))
     model.print_trainable_parameters()
 
-    class RowDataset(torch.utils.data.Dataset):
-        """Encodes a row when the trainer asks for it, so only the current example is in memory."""
-        def __init__(self, rows: list[tuple[dict, Path]]) -> None:
-            self.rows = rows
-
-        def __len__(self) -> int:
-            return len(self.rows)
-
-        def __getitem__(self, i: int) -> dict:
-            record, base = self.rows[i]
-            ex = encode(processor, record, base, max_len)
-            if ex is None:  # checked in build(); cannot change unless the files change mid-run
-                raise RuntimeError(f"{record['id']}: no longer encodes within max_seq_length")
-            return ex
-
-    class Batch:
-        """batch size 1: the example is already a dict of tensors with batch dimension 1."""
-        def __call__(self, features):
-            f = features[0]
-            return {k: v for k, v in f.items()}
-
     t = cfg["train"]
-    args_tr = TrainingArguments(
-        output_dir=str(ROOT / t["output_dir"]),
-        num_train_epochs=t["num_train_epochs"],
-        per_device_train_batch_size=1,
-        gradient_accumulation_steps=t["gradient_accumulation_steps"],
-        learning_rate=t["learning_rate"], lr_scheduler_type=t["lr_scheduler_type"],
-        warmup_ratio=t["warmup_ratio"], weight_decay=t["weight_decay"], optim=t["optim"],
-        bf16=t["bf16"], gradient_checkpointing=t["gradient_checkpointing"],
-        logging_steps=t["logging_steps"], save_strategy="steps", save_steps=t["save_steps"],
-        save_total_limit=t["save_total_limit"], eval_strategy="epoch" if eval_rows else "no",
-        report_to="none", seed=t["seed"], remove_unused_columns=False,
-    )
     # The trainer's sampler shuffles each epoch, seeded by `seed`.
-    trainer = Trainer(model=model, args=args_tr, train_dataset=RowDataset(train_rows),
-                      eval_dataset=RowDataset(eval_rows) if eval_rows else None, data_collator=Batch())
+    trainer = Trainer(model=model, args=training_args(cfg, bool(eval_rows), t["gradient_checkpointing"]),
+                      train_dataset=row_dataset(processor, train_rows, max_len),
+                      eval_dataset=row_dataset(processor, eval_rows, max_len) if eval_rows else None,
+                      data_collator=collate_one)
     resume = any((ROOT / t["output_dir"]).glob("checkpoint-*"))
     trainer.train(resume_from_checkpoint=resume)
     model.save_pretrained(ROOT / t["output_dir"] / "final")

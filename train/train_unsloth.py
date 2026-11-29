@@ -1,0 +1,93 @@
+"""The same LoRA fine-tune as train_vlm.py, with Unsloth loading the model and doing checkpointing.
+
+Only the model side differs. Rows, encoding, loss mask, on-demand dataset and TrainingArguments
+come from train_vlm.py, so a run here is comparable to a plain-peft run step for step. The LoRA
+must land on exactly the modules train_vlm.py's regex selects (text decoder q/k/v/o and
+gate/up/down); the script refuses to train otherwise, and refuses LoRA in the vision tower.
+
+Venv: ~/venvs/unsloth-probe (Unsloth 2026.10.3 on the shared ROCm torch; recipe in
+~/Projects/unsloth-probe/RECIPE.sh). Unsloth must be imported before transformers.
+
+    ~/venvs/unsloth-probe/bin/python train/train_unsloth.py --config config/train-smoke-unsloth.toml
+    ~/venvs/unsloth-probe/bin/python train/train_unsloth.py --config config/train.toml
+"""
+
+from __future__ import annotations
+
+import argparse
+import os
+import re
+import sys
+import tomllib
+from pathlib import Path
+
+os.environ.setdefault("HF_HUB_DISABLE_XET", "1")
+import unsloth  # noqa: E402, F401  (patches transformers; must come first)
+from unsloth import FastModel  # noqa: E402
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+import train_vlm  # noqa: E402
+
+EXPECTED_TRAINABLE = 34_881_536  # train_vlm.py's peft run on the same regex (2026-11-29 smoke)
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--config", type=Path, default=ROOT / "config/train.toml")
+    args = ap.parse_args()
+    cfg = tomllib.loads(args.config.read_text(encoding="utf-8"))
+
+    import torch
+    from transformers import AutoProcessor, Trainer
+
+    if not torch.cuda.is_available():
+        sys.exit("torch.cuda.is_available() is False: wrong venv? (~/venvs/unsloth-probe)")
+    base = ROOT / cfg["model"]["base"]
+    max_len = cfg["model"]["max_seq_length"]
+    # Our own processor encodes the rows, exactly as in train_vlm.py.
+    processor = AutoProcessor.from_pretrained(base)
+    train_rows, eval_rows = train_vlm.prepare(processor, cfg)
+
+    model, _ = FastModel.from_pretrained(
+        model_name=str(base), max_seq_length=max_len, dtype=torch.bfloat16, load_in_4bit=False,
+        full_finetuning=False, device_map={"": 0})
+    off = sorted({str(p.device) for p in model.parameters()} - {"cuda:0"})
+    if off:
+        sys.exit(f"parameters on {off} after load: refusing to train with a split model")
+
+    lc, t = cfg["lora"], cfg["train"]
+    model = FastModel.get_peft_model(
+        model, r=lc["r"], lora_alpha=lc["alpha"], lora_dropout=lc["dropout"], bias="none",
+        target_modules=lc["target_modules_regex"],
+        finetune_vision_layers=False, finetune_language_layers=True,
+        finetune_attention_modules=True, finetune_mlp_modules=True,
+        use_gradient_checkpointing="unsloth" if t["gradient_checkpointing"] else False,
+        random_state=t["seed"], max_seq_length=max_len)
+
+    trainable = [(n, p.numel()) for n, p in model.named_parameters() if p.requires_grad]
+    total = sum(k for _, k in trainable)
+    pattern = re.compile(lc["target_modules_regex"])
+    stray = [n for n, _ in trainable if not pattern.search(n)]
+    print(f"trainable {total:,} params in {len(trainable)} tensors")
+    if stray:
+        sys.exit(f"LoRA outside the target regex (e.g. {stray[:3]}): refusing")
+    if total != EXPECTED_TRAINABLE:
+        sys.exit(f"trainable {total:,} != {EXPECTED_TRAINABLE:,} from the peft run: refusing")
+
+    trainer = Trainer(model=model, args=train_vlm.training_args(cfg, bool(eval_rows), False),
+                      train_dataset=train_vlm.row_dataset(processor, train_rows, max_len),
+                      eval_dataset=(train_vlm.row_dataset(processor, eval_rows, max_len)
+                                    if eval_rows else None),
+                      data_collator=train_vlm.collate_one)
+    resume = any((ROOT / t["output_dir"]).glob("checkpoint-*"))
+    trainer.train(resume_from_checkpoint=resume)
+    print(f"peak memory allocated {torch.cuda.max_memory_allocated() / 2**30:.1f} GiB, "
+          f"reserved {torch.cuda.max_memory_reserved() / 2**30:.1f} GiB")
+    model.save_pretrained(ROOT / t["output_dir"] / "final")
+    print(f"adapter saved to {t['output_dir']}/final (prompt {train_vlm.prompt.VERSION})")
+
+
+if __name__ == "__main__":
+    main()

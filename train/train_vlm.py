@@ -21,7 +21,6 @@ from __future__ import annotations
 
 import argparse
 import json
-import random
 import sys
 import tomllib
 from pathlib import Path
@@ -85,38 +84,39 @@ def main() -> None:
     processor = AutoProcessor.from_pretrained(ROOT / cfg["model"]["base"])
     max_len = cfg["model"]["max_seq_length"]
 
-    def build(path: Path, label: str) -> list[dict]:
+    def build(path: Path, label: str) -> list[tuple[dict, Path]]:
+        """Rows that fit max_seq_length, as (record, image dir). Each is encoded once here to check
+        its length and loss mask, then thrown away: tensors for every row would not fit in memory.
+        Training encodes them again, one at a time, through RowDataset."""
         if not (ROOT / path).exists():
             print(f"{label}: no file at {path}; skipped")
             return []
+        base = (ROOT / path).parent
         rows = read_jsonl(ROOT / path)
-        out, lengths, reply_lengths = [], [], []
+        kept, lengths, reply_lengths = [], [], []
         for i, r in enumerate(rows):
-            ex = encode(processor, r, Path(ROOT / path).parent, max_len)
-            if ex is None:
-                continue
-            lengths.append(ex["input_ids"].shape[1])
-            reply_lengths.append(int((ex["labels"] != -100).sum()))
-            # A dry run keeps only the first example: image tensors for every row would not fit in memory.
-            if not args.prepare_only or not out:
-                out.append(ex)
+            ex = encode(processor, r, base, max_len)
+            if ex is not None:
+                kept.append((r, base))
+                lengths.append(ex["input_ids"].shape[1])
+                reply_lengths.append(int((ex["labels"] != -100).sum()))
             if (i + 1) % 1000 == 0:
                 print(f"  {label}: {i + 1}/{len(rows)}", flush=True)
-        print(f"{label}: kept {len(lengths)} / {len(rows)} (max_seq_length {max_len})")
+        print(f"{label}: kept {len(kept)} / {len(rows)} (max_seq_length {max_len})")
         if lengths:
             q = sorted(lengths)
             pct = {p: q[min(len(q) - 1, int(p / 100 * len(q)))] for p in (50, 90, 99)}
             print(f"  tokens per example: p50 {pct[50]}, p90 {pct[90]}, p99 {pct[99]}, max {q[-1]}; "
                   f"reply tokens: mean {sum(reply_lengths) / len(reply_lengths):.0f}, "
                   f"max {max(reply_lengths)}")
-        return out
+        return kept
 
-    train_ex = build(Path(cfg["data"]["train_path"]), "train")
-    eval_ex = build(Path(cfg["data"]["eval_path"]), "eval")
-    if not train_ex:
+    train_rows = build(Path(cfg["data"]["train_path"]), "train")
+    eval_rows = build(Path(cfg["data"]["eval_path"]), "eval")
+    if not train_rows:
         sys.exit("no usable training rows: run scripts/teacher.py generate first")
 
-    sample = train_ex[0]
+    sample = encode(processor, train_rows[0][0], train_rows[0][1], max_len)
     idx = (sample["labels"][0] != -100).nonzero().flatten()
     print("--- first example: tokens with loss (should be the narration only) ---")
     print(repr(processor.tokenizer.decode(sample["input_ids"][0][idx[0]:]))[:300])
@@ -136,6 +136,21 @@ def main() -> None:
         target_modules=lcfg["target_modules_regex"], task_type="CAUSAL_LM"))
     model.print_trainable_parameters()
 
+    class RowDataset(torch.utils.data.Dataset):
+        """Encodes a row when the trainer asks for it, so only the current example is in memory."""
+        def __init__(self, rows: list[tuple[dict, Path]]) -> None:
+            self.rows = rows
+
+        def __len__(self) -> int:
+            return len(self.rows)
+
+        def __getitem__(self, i: int) -> dict:
+            record, base = self.rows[i]
+            ex = encode(processor, record, base, max_len)
+            if ex is None:  # checked in build(); cannot change unless the files change mid-run
+                raise RuntimeError(f"{record['id']}: no longer encodes within max_seq_length")
+            return ex
+
     class Batch:
         """batch size 1: the example is already a dict of tensors with batch dimension 1."""
         def __call__(self, features):
@@ -152,12 +167,12 @@ def main() -> None:
         warmup_ratio=t["warmup_ratio"], weight_decay=t["weight_decay"], optim=t["optim"],
         bf16=t["bf16"], gradient_checkpointing=t["gradient_checkpointing"],
         logging_steps=t["logging_steps"], save_strategy="steps", save_steps=t["save_steps"],
-        save_total_limit=t["save_total_limit"], eval_strategy="epoch" if eval_ex else "no",
+        save_total_limit=t["save_total_limit"], eval_strategy="epoch" if eval_rows else "no",
         report_to="none", seed=t["seed"], remove_unused_columns=False,
     )
-    random.Random(t["seed"]).shuffle(train_ex)
-    trainer = Trainer(model=model, args=args_tr, train_dataset=train_ex,
-                      eval_dataset=eval_ex or None, data_collator=Batch())
+    # The trainer's sampler shuffles each epoch, seeded by `seed`.
+    trainer = Trainer(model=model, args=args_tr, train_dataset=RowDataset(train_rows),
+                      eval_dataset=RowDataset(eval_rows) if eval_rows else None, data_collator=Batch())
     resume = any((ROOT / t["output_dir"]).glob("checkpoint-*"))
     trainer.train(resume_from_checkpoint=resume)
     model.save_pretrained(ROOT / t["output_dir"] / "final")

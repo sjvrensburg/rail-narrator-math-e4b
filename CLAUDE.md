@@ -35,6 +35,16 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 ## Commands
 
 Use the project venv (`.venv/bin/python`); `pytest` reads `pythonpath = ["src"]` from `pyproject.toml`.
+The venv follows cavegemma-e4b's recipe: Python 3.12, ROCm torch from the shared `~/venvs/torch-rocm`
+via a `.pth` file (never install into torch-rocm, never pull torch from PyPI: that is a CUDA build and
+sees no GPU), plus transformers 5.17.0, peft 0.21.0, accelerate 1.15.0. Never set `HSA_OVERRIDE_GFX_VERSION`.
+
+```bash
+uv venv --python ~/.local/share/uv/python/cpython-3.12-linux-x86_64-gnu/bin/python3.12 .venv
+echo ~/venvs/torch-rocm/lib/python3.12/site-packages > .venv/lib/python3.12/site-packages/zz-torch-rocm.pth
+printf 'torch\nnumpy\n' > /tmp/excl.txt
+uv pip install --python .venv/bin/python --excludes /tmp/excl.txt transformers==5.17.0 peft==0.21.0 accelerate==1.15.0 pillow pytest ruff
+```
 
 ```bash
 # Tests. test_prompt_sync.py is SKIPPED (not failed) if the C# source is missing, so check it ran.

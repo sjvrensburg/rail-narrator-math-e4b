@@ -1,0 +1,77 @@
+# CLAUDE.md
+
+This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+
+## Working rules
+
+- **Purpose.** Replace rail-narrator's frontier-API maths interpretation (default `MathMode.Interpret`)
+  with a local LoRA on Gemma-4-E4B-it. The app's prompt (`math-interpret/5`, `MathInterpreter.cs`) is
+  the contract. Follow it; do not change the task to suit the model.
+- **Prompt sync.** `src/rnmath/prompt.py` is ported from `MathInterpreter.cs`. If the C# changes, update
+  the Python, bump `VERSION` on both sides, and run `pytest`. `tests/test_prompt_sync.py` must pass.
+- **Exports are the source of inputs.** Requests come from `rail-narrator/tools/RailNarrator.InterpretExport`,
+  which reuses the app's own planner and crops. Do not re-implement cropping here.
+- **Teacher is DeepSeek (operator's decision).** Keys come only through `obsidian-keys run DEEPSEEK_API_KEY --`.
+  Never print, log or write a key. Never put one in the shell or in a file. Before a large generation run,
+  make sure the operator has approved it: each run sends the operator's documents to DeepSeek.
+- **Terms.** DeepSeek's Terms of Use (section 4.2(3), as fetched) permit training other models on outputs.
+  The copy and date go with the data.
+- **Local model at serving time.** The fine-tune runs locally. A frontier model is not a fallback in this project.
+- **Probe before generating.** `teacher.py probe` must succeed on the current model id before `generate`.
+- **Do not start training, merging or serving** without the operator's go-ahead. Training needs the GPU's
+  unified memory; the llama-server units hold it.
+- **No hand-written training rows.** Targets come only from the teacher, and only rows that pass
+  `speech_check` are kept.
+- **Split by document.** Eval passages come from documents not in training.
+- **Thresholds are provisional** until a baseline run of the stock model is read (`config/train.toml [gate]`).
+- **Meaning is not checked by the gate.** Read a sample of targets and held-out replies by hand.
+
+## Commands
+
+Use the project venv (`.venv/bin/python`); `pytest` reads `pythonpath = ["src"]` from `pyproject.toml`.
+
+```bash
+# Tests. test_prompt_sync.py is SKIPPED (not failed) if the C# source is missing, so check it ran.
+RAIL_NARRATOR_SRC=../rail-narrator .venv/bin/python -m pytest
+.venv/bin/python -m pytest tests/test_speech_check.py -k <name>     # one test
+.venv/bin/ruff check .                                               # lint (line length 100)
+
+# Teacher (paid calls; see rules above). --limit N caps a generate run.
+~/.local/bin/obsidian-keys run DEEPSEEK_API_KEY -- .venv/bin/python scripts/teacher.py probe <passages.jsonl>
+~/.local/bin/obsidian-keys run DEEPSEEK_API_KEY -- .venv/bin/python scripts/teacher.py generate <passages.jsonl> <targets.jsonl>
+
+# Base model: bash scripts/fetch_base.sh [--tokenizer-only]   (pinned revision, shared with cavegemma-e4b)
+# Training dry run (tokenises and prints the loss mask; no training): needs operator go-ahead for the real run
+.venv/bin/python train/train_vlm.py --config config/train.toml --prepare-only
+# Gate against an OpenAI-compatible server with images (llama-server + mmproj)
+.venv/bin/python eval/gate.py <held-out passages.jsonl> --endpoint http://<host>:<port>/v1 --model <name> --report <out>
+```
+
+Export command (C#, sibling repo `../rail-narrator`) is in `README.md` under "Running it".
+
+## Architecture
+
+The pipeline is export → teacher → train → merge/serve → gate; `README.md` has the diagram, decisions
+and open questions. Points that need several files to see:
+
+- **One request builder, three consumers.** `scripts/teacher.py::_messages` builds the exact app request
+  (system text, crop images as base64 `image_url` parts *before* the text, then
+  `prompt.build_user_text_from_record`). `eval/gate.py` imports `_messages` from `teacher` so stock,
+  tuned and teacher see identical inputs. `train/train_vlm.py` rebuilds the same conversation for the
+  processor. Change the request shape in one place and the others must follow.
+- **`speech_check.problems()` is both the data filter and the eval metric.** It mirrors the system
+  prompt's mechanical rules (no symbols/markdown/quotes/citations/preamble, length limit, no mention of
+  the image or text layer). Changing it changes which teacher rows are kept *and* the gate pass rate.
+- **Record shapes.** Export `passages.jsonl` rows carry `id, document, page, kind, has_display_equation,
+  text_layer, context_before/after, images` (paths relative to the export dir), plus formula LaTeX.
+  `generate` writes the same row plus `target, teacher, prompt_version`, with `images` rewritten
+  **relative to the output file**, which is where `train_vlm.py` resolves them.
+- **Train/eval split is by file.** `config/train.toml [data]` points at `targets-train.jsonl` and
+  `targets-eval.jsonl`; the split is made by choosing which document exports feed which file
+  (e.g. `export-eval-*` for held-out docs), not by any code.
+- **Training specifics.** LoRA r16/a32 on the text decoder only (regex in `config/train.toml`), so the
+  stock vision tower and `mmproj` stay valid for llama-server. Batch size 1 with gradient accumulation
+  (no padding/image collation). Loss is masked to the reply by rendering the prompt alone and asserting
+  it is a token prefix of the full conversation. `train_vlm.py` has never been run; merge to GGUF is
+  still to be adapted from cavegemma-e4b.
+- `data/out/` and `artifacts/` are gitignored and hold exports, generated rows, base weights and adapters.

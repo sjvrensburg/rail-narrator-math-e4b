@@ -9,7 +9,8 @@ gets it:
 Subcommands:
     probe     send ONE passage with its image, print whether the endpoint accepts images and what
               it answered. Makes exactly one paid call. Run this before any generation.
-    generate  send every passage, keep only narrations that pass speech_check, write training rows.
+    generate  send every passage as the app would (one repair turn when the app's validator refuses),
+              keep only answers the app accepts that also pass the prompt rules; write training rows.
 
 Thinking: deepseek-flash thinks by default (effort high), ignores temperature while thinking, and bills
 reasoning as output. --thinking sets the mode explicitly (off, low, high, max) and is recorded on
@@ -39,7 +40,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "src"))
 
-from rnmath import prompt, speech_check  # noqa: E402
+from rnmath import app_check, prompt  # noqa: E402
+from rnmath.app_check import AppChecker  # noqa: E402
 
 BASE_URL = "https://api.deepseek.com"
 MODEL = "deepseek-flash"  # DeepSeek's current Flash model id; verify with the probe before use
@@ -152,7 +154,23 @@ def cmd_probe(args) -> None:
     print(reply[:400])
 
 
+def _judge(res: dict, rec: dict, checker: AppChecker) -> tuple[str, list[str], list[str]]:
+    """(spoken, the app's problems, the prompt-rule problems) for one response."""
+    if res["finish_reason"] != "stop":
+        # The app counts a cut-off answer as a failure, not a shorter answer, and does not repair it.
+        return res["content"], [f"cut off ({res['finish_reason']})"], []
+    v = checker.verdict(res["content"], rec)
+    return v["spoken"], v["problems"], app_check.prompt_rule_problems(v["spoken"], rec)
+
+
 def cmd_generate(args) -> None:
+    """Ask the teacher as the app would, with the app's one repair turn; keep what the app accepts.
+
+    A first answer the app's validator refuses gets the app's repair message once (thinking as
+    before, as the app does). A row is kept only if the final answer is accepted by the app AND
+    passes the prompt rules the app does not test. The target is the answer as the app would
+    speak it (its cleaning applied); the student learns to give it first time.
+    """
     records = _load(args.passages)
     if args.ids:
         wanted = set(args.ids.read_text().split())
@@ -165,60 +183,82 @@ def cmd_generate(args) -> None:
     guidance_id = (f"{args.guidance.stem}@{hashlib.sha256(guidance.encode()).hexdigest()[:12]}"
                    if guidance else None)
     args.out.parent.mkdir(parents=True, exist_ok=True)
-    reasons, totals = Counter(), Counter()
+    reasons, totals, outcome = Counter(), Counter(), Counter()
     lock = threading.Lock()
+    checker = AppChecker()
 
-    def work(rec: dict) -> tuple[dict, dict | None, str | None]:
+    def add_usage(res: dict) -> None:
+        with lock:
+            for k in ("prompt_cache_hit_tokens", "prompt_cache_miss_tokens", "completion_tokens"):
+                totals[k] += res["usage"].get(k, 0)
+            totals["reasoning_tokens"] += (res["usage"].get("completion_tokens_details") or {}).get(
+                "reasoning_tokens", 0)
+            totals["cost"] += _usage_cost(res["usage"])
+            totals["calls"] += 1
+
+    def work(rec: dict) -> dict:
         if not rec.get("images"):
-            return rec, None, "no image"
+            return {"rec": rec, "error": "no image"}
+        messages = _teacher_messages(rec, data_dir, guidance)
+        attempts = []
         try:
-            return rec, _call(_teacher_messages(rec, data_dir, guidance), api_key, args.thinking,
-                              args.max_tokens), None
+            for turn in range(2):
+                res = _call(messages, api_key, args.thinking, args.max_tokens)
+                add_usage(res)
+                spoken, app_problems, rule_problems = _judge(res, rec, checker)
+                attempts.append({"reply": res["content"], "spoken": spoken, "app_problems": app_problems,
+                                 "rule_problems": rule_problems, "finish_reason": res["finish_reason"],
+                                 "model": res["model"], "usage": res["usage"], "seconds": res["seconds"],
+                                 "reasoning": res["reasoning"]})
+                # The app repairs only what its own validator refused, and only a finished answer.
+                if turn == 1 or not app_problems or res["finish_reason"] != "stop":
+                    break
+                messages = [*messages, {"role": "assistant", "content": spoken},
+                            {"role": "user", "content": prompt.repair_request(app_problems)}]
         except Exception as e:  # network, auth, rate limit after retries: count and move on
             print(f"{rec['id']}: request failed: {e}", file=sys.stderr)
-            return rec, None, "request failed"
+            return {"rec": rec, "error": "request failed", "attempts": attempts}
+        return {"rec": rec, "attempts": attempts}
 
     kept = 0
     log_all = args.log_all.open("w", encoding="utf-8") if args.log_all else None
     with args.out.open("w", encoding="utf-8") as out, ThreadPoolExecutor(args.workers) as pool:
-        for rec, res, err in pool.map(work, records):
-            if err:
-                reasons[err] += 1
+        for r in pool.map(work, records):
+            rec = r["rec"]
+            if "error" in r:
+                reasons[r["error"]] += 1
                 continue
-            with lock:
-                for k in ("prompt_cache_hit_tokens", "prompt_cache_miss_tokens", "completion_tokens"):
-                    totals[k] += res["usage"].get(k, 0)
-                totals["reasoning_tokens"] += (res["usage"].get("completion_tokens_details") or {}).get(
-                    "reasoning_tokens", 0)
-                totals["cost"] += _usage_cost(res["usage"])
-            reply = res["content"]
-            problems = speech_check.problems(reply, display_equation=rec["kind"] == "DisplayEquation",
-                                             text_layer=rec["text_layer"])
-            if res["finish_reason"] != "stop":
-                problems = [f"finish {res['finish_reason']}", *problems]
-            meta = {"teacher": MODEL, "teacher_model": res["model"], "thinking": args.thinking,
-                    "guidance": guidance_id, "finish_reason": res["finish_reason"], "usage": res["usage"],
-                    "seconds": res["seconds"], "prompt_version": prompt.VERSION}
+            attempts = r["attempts"]
+            final = attempts[-1]
+            problems = final["app_problems"] + final["rule_problems"]
+            repaired = len(attempts) > 1
+            outcome[("repaired " if repaired else "first ") + ("kept" if not problems else "dropped")] += 1
+            meta = {"teacher": MODEL, "teacher_model": final["model"], "thinking": args.thinking,
+                    "guidance": guidance_id, "repaired": repaired,
+                    "usage": [a["usage"] for a in attempts], "prompt_version": prompt.VERSION}
             if log_all:
-                log_all.write(json.dumps({"id": rec["id"], "reply": reply, "problems": problems,
-                                          "reasoning": res["reasoning"], **meta},
+                log_all.write(json.dumps({"id": rec["id"], "attempts": attempts, "kept": not problems, **meta},
                                          ensure_ascii=False) + "\n")
             if problems:
                 for p in problems:
-                    reasons[p.split(":")[0].split(" (")[0]] += 1
+                    reasons[p.split(":")[0].split(" (")[0].strip().rstrip(".")] += 1
                 continue
             # Image paths are written relative to the OUTPUT file, which is where train_vlm.py resolves them.
             images = [os.path.relpath(data_dir / rel, args.out.parent) for rel in rec.get("images", [])]
-            out.write(json.dumps({**rec, "images": images, "target": reply, **meta},
-                                 ensure_ascii=False) + "\n")
+            row = {**rec, "images": images, "target": final["spoken"], **meta}
+            if repaired:
+                row["first_reply"] = attempts[0]["spoken"]
+                row["first_problems"] = attempts[0]["app_problems"]
+            out.write(json.dumps(row, ensure_ascii=False) + "\n")
             kept += 1
+    checker.close()
     if log_all:
         log_all.close()
     n = max(1, len(records) - reasons["no image"] - reasons["request failed"])
-    print(f"kept {kept} / {len(records)}; dropped {dict(reasons)}", file=sys.stderr)
+    print(f"kept {kept} / {len(records)}; {dict(outcome)}; dropped {dict(reasons)}", file=sys.stderr)
     print(f"tokens: {dict((k, v) for k, v in totals.items() if k != 'cost')}; "
           f"cost ${totals['cost']:.4f} at peak (${totals['cost'] / 2:.4f} off-peak), "
-          f"${totals['cost'] / n:.6f} per request at peak", file=sys.stderr)
+          f"${totals['cost'] / n:.6f} per passage at peak", file=sys.stderr)
 
 
 def main() -> None:

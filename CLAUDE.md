@@ -20,8 +20,10 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 - **Probe before generating.** `teacher.py probe` must succeed on the current model id before `generate`.
 - **Do not start training, merging or serving** without the operator's go-ahead. Training needs the GPU's
   unified memory; the llama-server units hold it.
-- **No hand-written training rows.** Targets come only from the teacher, and only rows that pass
-  `speech_check` are kept.
+- **No hand-written training rows.** Targets come only from the teacher. A row is kept only if the
+  app's own validator accepts it (`rail-narrator-interpret-export check`, via `rnmath.app_check`) and
+  it passes `speech_check`'s prompt rules; the app's length rule replaces ours. A refused first answer
+  gets the app's one repair turn, as in the app (operator's decision, 2026-11-29).
 - **Licensed corpus only.** Training and eval documents come only from `config/corpus.jsonl`
   (arXiv, pre-2023, CC0/CC BY/CC BY-SA; built by `scripts/curate_arxiv.py`). The earlier garch,
   caporin and francq papers have unknown licenses and stay out (operator's decision, 2026-11-29);
@@ -65,12 +67,19 @@ and open questions. Points that need several files to see:
   `prompt.build_user_text_from_record`). `eval/gate.py` imports `_messages` from `teacher` so stock,
   tuned and teacher see identical inputs. `train/train_vlm.py` rebuilds the same conversation for the
   processor. Change the request shape in one place and the others must follow.
-- **`speech_check.problems()` is both the data filter and the eval metric.** It mirrors the system
-  prompt's mechanical rules (no symbols/markdown/quotes/citations/preamble, length limit, no mention of
-  the image or text layer). Changing it changes which teacher rows are kept *and* the gate pass rate.
+- **The app's validator is the filter and the metric.** `rnmath.app_check.AppChecker` keeps one
+  `rail-narrator-interpret-export check` process open and asks it per answer; `teacher.py generate`
+  and `eval/gate.py` both use it, plus `prompt_rule_problems` (speech_check without its length rule).
+  The tool also exports passages (`export --corpus config/corpus.jsonl --pdf-dir data/corpus/pdf`)
+  and prints the app's prompt (`prompt`).
+- **`speech_check.problems()` keeps the prompt rules the app does not test.** It mirrors the system
+  prompt's mechanical rules (no symbols/markdown/quotes/citations/preamble, no mention of the image or
+  text layer). Its length limit is kept for reference but not applied to rows or the gate. Changing
+  it changes which teacher rows are kept *and* the gate pass rate.
 - **Record shapes.** Export `passages.jsonl` rows carry `id, document, page, kind, has_display_equation,
   text_layer, context_before/after, images` (paths relative to the export dir), plus formula LaTeX.
-  `generate` writes the same row plus `target, teacher, prompt_version`, with `images` rewritten
+  `generate` writes the same row plus `target` (the app's cleaned answer), `teacher, teacher_model,
+  thinking, guidance, repaired, usage, prompt_version` (and `first_reply` when repaired), with `images` rewritten
   **relative to the output file**, which is where `train_vlm.py` resolves them.
 - **Train/eval split is by file.** `config/train.toml [data]` points at `targets-train.jsonl` and
   `targets-eval.jsonl`; the split is made by choosing which document exports feed which file

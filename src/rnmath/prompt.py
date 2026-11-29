@@ -5,6 +5,7 @@ Ported from rail-narrator/src/RailNarrator.Inference/MathInterpreter.cs:
   MathInterpretationPrompt.System   = the system instruction below
   MathInterpretationPrompt.User     = build_user_text() below
   Formulas(...)                     = _formula_block() below
+  MathAnswerText.RepairRequest      = repair_request() below
 
 tests/test_prompt_sync.py fails if the system text drifts from the C# source. The user text is
 ported by hand; tests/test_user_text.py pins its exact layout. Bump VERSION whenever either changes:
@@ -133,3 +134,15 @@ def build_user_text_from_record(record: dict) -> str:
         formulas=[f for f in record.get("formulas", []) if f],
         formula_notes=record.get("formula_notes", []),
     )
+
+
+# The complaint the app sends for its one repair turn (MathAnswerText.RepairRequest).
+_REPAIR_HEAD = "That cannot be spoken as it is: "
+_REPAIR_TAIL = (" Say it again, briefly, preferring plain language; any notation you keep must be written "
+                "as it is spoken (\"sigma squared\", \"x sub t\"), never as symbols. "
+                "Output only the words to speak.")
+
+
+def repair_request(problems: list[str]) -> str:
+    """The app's repair turn for the problems its validator found."""
+    return _REPAIR_HEAD + " ".join(problems) + _REPAIR_TAIL

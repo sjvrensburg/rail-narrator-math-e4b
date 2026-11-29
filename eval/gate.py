@@ -7,7 +7,9 @@ mmproj, or any compatible server). Requests are the same ones the teacher receiv
     python eval/gate.py data/out/eval/passages.jsonl --endpoint http://<host>:<port>/v1 --model base
     python eval/gate.py data/out/eval/passages.jsonl --endpoint http://<host>:<port>/v1 --model tuned
 
-The checks are mechanical (rnmath.speech_check). They do not judge meaning. Read a sample by hand
+The checks are the application's own validator (rail-narrator-interpret-export check) on the FIRST
+answer, plus the prompt rules it does not test (rnmath.app_check); the app's repair turn is not
+used. They do not judge meaning. Read a sample by hand
 (--report writes every reply) before trusting a pass. Thresholds are PROVISIONAL (config/train.toml).
 """
 
@@ -25,7 +27,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "src"))
 sys.path.insert(0, str(ROOT / "scripts"))
 
-from rnmath import speech_check  # noqa: E402
+from rnmath.app_check import AppChecker, prompt_rule_problems  # noqa: E402
 from teacher import _messages  # noqa: E402  (the same request builder as the teacher)
 
 
@@ -53,6 +55,7 @@ def main() -> None:
     records = [r for r in records if r.get("images")]
     data_dir = args.passages.parent
     stats, reasons, rows = Counter(), Counter(), []
+    checker = AppChecker()
     for rec in records:
         stats["n"] += 1
         try:
@@ -61,19 +64,21 @@ def main() -> None:
             stats["request_failed"] += 1
             rows.append({"id": rec["id"], "error": str(e)})
             continue
-        problems = speech_check.problems(reply, display_equation=rec["kind"] == "DisplayEquation",
-                                         text_layer=rec["text_layer"])
+        # The first answer, judged as the app judges it, plus the prompt rules the app does not test.
+        v = checker.verdict(reply, rec)
+        problems = v["problems"] + prompt_rule_problems(v["spoken"], rec)
         if problems:
             for p in problems:
-                reasons[p.split(":")[0].split(" (")[0]] += 1
+                reasons[p.split(":")[0].split(" (")[0].strip().rstrip(".")] += 1
         else:
             stats["passed"] += 1
         rows.append({"id": rec["id"], "reply": reply, "problems": problems})
 
+    checker.close()
     n = stats["n"] or 1
     rate = stats["passed"] / n
     print(f"model {args.model}: n={stats['n']}  request failures={stats['request_failed']}")
-    print(f"  passes every mechanical check  {rate:6.1%}  (gate >= {gate['min_pass_rate']:.0%})")
+    print(f"  first answer the app would speak  {rate:6.1%}  (gate >= {gate['min_pass_rate']:.0%})")
     for reason, count in reasons.most_common():
         print(f"    broke '{reason}': {count}")
     print("PASS" if rate >= gate["min_pass_rate"] else "FAIL")

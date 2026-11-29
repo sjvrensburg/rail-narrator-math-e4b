@@ -57,3 +57,14 @@ def test_user_template_fragments_present():
         "Where it and the text layer disagree about which letters occur, the text layer is right.",
     ]:
         assert fragment in src, fragment
+
+
+def test_repair_request_matches():
+    """The repair turn's wording, as the C# concatenates it."""
+    src = CS.read_text(encoding="utf-8")
+    m = re.search(r'RepairRequest\(IReadOnlyList<string> problems\) =>\s*(.*?);\n', src, re.DOTALL)
+    assert m, "RepairRequest not found"
+    literals = re.findall(r'"((?:[^"\\]|\\.)*)"', m.group(1))
+    cs_head, cs_tail = literals[0], "".join(literals[2:]).replace('\\"', '"')
+    assert literals[1] == " "  # string.Join(" ", problems)
+    assert prompt.repair_request(["A.", "B."]) == cs_head + "A. B." + cs_tail

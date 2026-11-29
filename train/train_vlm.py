@@ -84,19 +84,31 @@ def main() -> None:
 
     processor = AutoProcessor.from_pretrained(ROOT / cfg["model"]["base"])
     max_len = cfg["model"]["max_seq_length"]
-    data_dir = ROOT / "data/out"
 
     def build(path: Path, label: str) -> list[dict]:
         if not (ROOT / path).exists():
             print(f"{label}: no file at {path}; skipped")
             return []
         rows = read_jsonl(ROOT / path)
-        out = []
-        for r in rows:
+        out, lengths, reply_lengths = [], [], []
+        for i, r in enumerate(rows):
             ex = encode(processor, r, Path(ROOT / path).parent, max_len)
-            if ex is not None:
+            if ex is None:
+                continue
+            lengths.append(ex["input_ids"].shape[1])
+            reply_lengths.append(int((ex["labels"] != -100).sum()))
+            # A dry run keeps only the first example: image tensors for every row would not fit in memory.
+            if not args.prepare_only or not out:
                 out.append(ex)
-        print(f"{label}: kept {len(out)} / {len(rows)} (max_seq_length {max_len})")
+            if (i + 1) % 1000 == 0:
+                print(f"  {label}: {i + 1}/{len(rows)}", flush=True)
+        print(f"{label}: kept {len(lengths)} / {len(rows)} (max_seq_length {max_len})")
+        if lengths:
+            q = sorted(lengths)
+            pct = {p: q[min(len(q) - 1, int(p / 100 * len(q)))] for p in (50, 90, 99)}
+            print(f"  tokens per example: p50 {pct[50]}, p90 {pct[90]}, p99 {pct[99]}, max {q[-1]}; "
+                  f"reply tokens: mean {sum(reply_lengths) / len(reply_lengths):.0f}, "
+                  f"max {max(reply_lengths)}")
         return out
 
     train_ex = build(Path(cfg["data"]["train_path"]), "train")

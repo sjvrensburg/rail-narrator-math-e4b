@@ -32,3 +32,18 @@ def test_length_limits():
 
 def test_empty_is_rejected():
     assert check("   ") == ["empty"]
+
+
+def test_length_limit_counts_spoken_notation():
+    from rnmath.speech_check import spoken_length
+    assert spoken_length("the variance grows") == 3
+    # "XTt=1" is spoken "the sum over t from one to T": five atoms, not one word
+    assert spoken_length("XTt=1") == 5
+    layer = "Furthermore s2(θ, ε) = (2T)−1 XTt=1 (ζ2t − 1) 11 +ft ∂ft∂θ3 + 1ht ∂ht ∂θ3 ."
+    reading = ("Furthermore, s sub 2 of theta and epsilon equals one over two T, times the sum from t "
+               "equals one to T of zeta sub t squared minus one, times the quantity one over one plus f "
+               "sub t times the partial derivative of f sub t with respect to theta sub 3, plus one over "
+               "h sub t times the partial derivative of h sub t with respect to theta sub 3.")
+    assert check(reading, layer=layer) == []  # a faithful reading of a dense formula passes
+    essay = " ".join([reading] * 3)
+    assert any(p.startswith("too long") for p in check(essay, layer=layer))

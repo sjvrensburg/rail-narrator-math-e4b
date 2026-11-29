@@ -46,7 +46,7 @@ dotnet run --project ../rail-narrator/tools/RailNarrator.InterpretExport -- pape
 
 # 3. Generate training rows for a document.
 ~/.local/bin/obsidian-keys run DEEPSEEK_API_KEY -- .venv/bin/python scripts/teacher.py generate \
-    data/out/export-<name>/passages.jsonl data/out/targets-<split>.jsonl
+    data/out/export-<name>/passages.jsonl data/out/targets-<split>.jsonl --thinking high --workers 8
 
 # 4. Tests (prompt sync against MathInterpreter.cs, layout of the user text, speech checks).
 RAIL_NARRATOR_SRC=../rail-narrator .venv/bin/python -m pytest
@@ -62,7 +62,10 @@ The key is never exported into the shell. `obsidian-keys run` hands it to that o
   legal and adhere to these Terms". Keep the date of that copy with the data. Its vision support
   was checked by one probe call, not from DeepSeek's documentation.
 - **Requests match the app.** The teacher and the student get the same system text and the same
-  user text (`src/rnmath/prompt.py`), with crops first. A row's narration is kept only if it passes
+  user text (`src/rnmath/prompt.py`), with crops first. The one exception (operator's decision, 2026-11-29): the teacher may get
+  extra guidance appended to the system text (`--guidance config/teacher-guidance/<name>.md`). It clarifies
+  the app's rules without changing the task; the student and the gate always see the plain app request,
+  so the better behaviour is trained into the weights. Each row records which guidance produced it. A row's narration is kept only if it passes
   `speech_check`, which mirrors the prompt's rules: no symbols, no markdown, no quotation marks, no
   mention of the image or text layer, no citation markers, no preamble, and a length limit.
 - **Split by document.** Eval passages must come from papers the training never saw.

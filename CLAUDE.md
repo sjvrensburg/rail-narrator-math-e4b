@@ -22,7 +22,11 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
   unified memory; the llama-server units hold it.
 - **No hand-written training rows.** Targets come only from the teacher, and only rows that pass
   `speech_check` are kept.
-- **Split by document.** Eval passages come from documents not in training.
+- **Licensed corpus only.** Training and eval documents come only from `config/corpus.jsonl`
+  (arXiv, pre-2023, CC0/CC BY/CC BY-SA; built by `scripts/curate_arxiv.py`). The earlier garch,
+  caporin and francq papers have unknown licenses and stay out (operator's decision, 2026-11-29);
+  their data sits in `data/out/excluded-unlicensed/` for reference only.
+- **Split by document.** Eval passages come from documents not in training. Use the `split` field in the manifest.
 - **Thresholds are provisional** until a baseline run of the stock model is read (`config/train.toml [gate]`).
 - **Meaning is not checked by the gate.** Read a sample of targets and held-out replies by hand.
 
@@ -38,7 +42,7 @@ RAIL_NARRATOR_SRC=../rail-narrator .venv/bin/python -m pytest
 
 # Teacher (paid calls; see rules above). --limit N caps a generate run.
 ~/.local/bin/obsidian-keys run DEEPSEEK_API_KEY -- .venv/bin/python scripts/teacher.py probe <passages.jsonl>
-~/.local/bin/obsidian-keys run DEEPSEEK_API_KEY -- .venv/bin/python scripts/teacher.py generate <passages.jsonl> <targets.jsonl>
+~/.local/bin/obsidian-keys run DEEPSEEK_API_KEY -- .venv/bin/python scripts/teacher.py generate <passages.jsonl> <targets.jsonl> --thinking {off,low,high,max} [--guidance config/teacher-guidance/<name>.md] [--workers N] [--log-all <file>]
 
 # Base model: bash scripts/fetch_base.sh [--tokenizer-only]   (pinned revision, shared with cavegemma-e4b)
 # Training dry run (tokenises and prints the loss mask; no training): needs operator go-ahead for the real run
@@ -54,6 +58,8 @@ Export command (C#, sibling repo `../rail-narrator`) is in `README.md` under "Ru
 The pipeline is export → teacher → train → merge/serve → gate; `README.md` has the diagram, decisions
 and open questions. Points that need several files to see:
 
+- **Teacher-only guidance.** `teacher._teacher_messages` appends `config/teacher-guidance/*.md` to the
+  app's system text for the teacher only. Never route guidance into `_messages`, the gate or training.
 - **One request builder, three consumers.** `scripts/teacher.py::_messages` builds the exact app request
   (system text, crop images as base64 `image_url` parts *before* the text, then
   `prompt.build_user_text_from_record`). `eval/gate.py` imports `_messages` from `teacher` so stock,

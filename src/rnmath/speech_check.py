@@ -20,6 +20,8 @@ _PREAMBLE = re.compile(r"^\s*(here is|here's|sure|certainly|the narrator|narrati
 _CITATION = re.compile(r"\((?:[A-Z][^()]{0,60}?,\s*)?(?:19|20)\d{2}[a-z]?\)|\[\d+(?:[,–-]\s*\d+)*\]")
 _WORD = re.compile(r"[A-Za-z]+(?:['\u2019-][A-Za-z]+)*")
 _MARKDOWN_LINE = re.compile(r"^\s*([-*+]\s|\d+\.\s|#)")
+_PLAIN_TOKEN = re.compile(r"^[(\[{\"'\u201c]*[A-Za-z]{2,}(?:['\u2019-][A-Za-z]+)*[)\]}.,;:!?\"'\u201d]*$")
+_MATH_ATOM = re.compile(r"[A-Za-z]|\d+(?:[.,]\d+)*|[^\sA-Za-z\d.,;:()]")
 
 
 def _is_math_symbol(ch: str) -> bool:
@@ -31,6 +33,28 @@ def _is_math_symbol(ch: str) -> bool:
 
 def word_count(text: str) -> int:
     return len(_WORD.findall(text))
+
+
+def spoken_length(text_layer: str) -> int:
+    """Rough number of words it takes to read the text layer aloud, notation included.
+
+    Plain words count once. In a maths token each letter, digit run and symbol counts once:
+    the text layer writes "XTt=1" for what is spoken as "the sum over t from one to T", so a
+    plain word count understates formula-dense sentences badly.
+    """
+    n = 0
+    for tok in text_layer.split():
+        n += 1 if _PLAIN_TOKEN.match(tok) else len(_MATH_ATOM.findall(tok))
+    return max(n, 1)
+
+
+def length_limit(text_layer: str, *, display_equation: bool) -> int:
+    """The prompt asks for a result "not much longer than the sentence itself", spoken.
+
+    Calibrated on 253 teacher replies from one excluded paper (garch, 2026-11-29; recheck on the corpus): reply/spoken ratio median 1.1, max 2.0.
+    """
+    limit = round(1.5 * spoken_length(text_layer) + 20)
+    return max(limit, 70) if display_equation else limit
 
 
 def problems(narration: str, *, display_equation: bool, text_layer: str) -> list[str]:
@@ -56,8 +80,7 @@ def problems(narration: str, *, display_equation: bool, text_layer: str) -> list
         out.append("citation or equation marker")
     # Brevity: a listener cannot skim. Limits are generous on purpose; they catch essays, not prose.
     n_out = word_count(text)
-    n_in = max(word_count(text_layer), 1)
-    limit = 70 if display_equation else 2 * n_in + 25
+    limit = length_limit(text_layer, display_equation=display_equation)
     if n_out > limit:
         out.append(f"too long: {n_out} words (limit {limit})")
     return out

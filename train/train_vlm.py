@@ -42,7 +42,11 @@ def conversation(record: dict, images: list, with_reply: bool) -> list[dict]:
     A record with `repair_turn` set is the app's repair exchange: the teacher's refused first answer
     (as the app cleaned it), then the app's RepairRequest for the problems its validator found, then
     the repaired answer as the reply. Only the final reply carries loss (everything before it is the
-    prompt), so the refused first answer is context, never a target."""
+    prompt), so the refused first answer is context, never a target.
+
+    A record with `thinking_note` (scripts/summarise_traces.py) puts that note in the reply's thinking
+    channel; it is rendered with thinking enabled (see encode), and the note carries loss too, so
+    the model learns to write it before the answer."""
     user_content = [{"type": "image"} for _ in images]
     user_content.append({"type": "text", "text": prompt.build_user_text_from_record(record)})
     msgs = [
@@ -54,7 +58,10 @@ def conversation(record: dict, images: list, with_reply: bool) -> list[dict]:
         msgs.append({"role": "user", "content": [
             {"type": "text", "text": prompt.repair_request(record["first_problems"])}]})
     if with_reply:
-        msgs.append({"role": "assistant", "content": [{"type": "text", "text": record["target"]}]})
+        reply = {"role": "assistant", "content": [{"type": "text", "text": record["target"]}]}
+        if record.get("thinking_note"):
+            reply["reasoning"] = record["thinking_note"]
+        msgs.append(reply)
     return msgs
 
 
@@ -64,9 +71,12 @@ def encode(processor, record: dict, data_dir: Path, max_len: int) -> dict | None
     images = [Image.open(data_dir / rel).convert("RGB") for rel in record.get("images", [])]
     if not images:
         return None
+    think = bool(record.get("thinking_note"))  # thinking mode on only for rows that carry a note
     prompt_text = processor.apply_chat_template(conversation(record, images, False),
-                                                add_generation_prompt=True, tokenize=False)
-    full_text = processor.apply_chat_template(conversation(record, images, True), tokenize=False)
+                                                add_generation_prompt=True, tokenize=False,
+                                                enable_thinking=think)
+    full_text = processor.apply_chat_template(conversation(record, images, True), tokenize=False,
+                                              enable_thinking=think)
     if not full_text.startswith(prompt_text):
         raise RuntimeError(f"{record['id']}: the chat template does not render the prompt as a prefix")
 

@@ -70,7 +70,7 @@ def copies_answer(note: str, target: str, limit: float = 0.5) -> bool:
 def traces() -> dict[str, str]:
     """passage id -> the teacher's reasoning for the answer that became the target."""
     out = {}
-    for f in glob.glob(str(ROOT / "data/out/teacher/*.log.jsonl")):
+    for f in glob.glob(str(ROOT / "data/out/teacher*/*.log.jsonl")):
         for ln in Path(f).read_text(encoding="utf-8").splitlines():
             r = json.loads(ln)
             if r.get("kept") and r.get("attempts"):
@@ -123,7 +123,7 @@ def main() -> None:
                     or copies_answer(note, r["target"])):
                 refused += 1
                 continue
-            out.write(json.dumps({**r, "thinking": note, "thinking_source": "teacher summary of its trace"},
+            out.write(json.dumps({**r, "thinking_note": note, "thinking_note_source": "teacher summary of its trace"},
                                  ensure_ascii=False) + "\n")
             kept += 1
     print(f"kept {kept}, refused {refused}; ${cost:.4f} at peak (${cost / 2:.4f} off-peak)", file=sys.stderr)

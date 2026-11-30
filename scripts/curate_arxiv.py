@@ -243,6 +243,43 @@ def cmd_select(args) -> None:
     print(f"  by year: {dict(sorted(Counter(c['created'][:4] for c in chosen).items()))}", file=sys.stderr)
 
 
+# Extension 1 (operator's decision, 2026-11-30): more train documents, weighted toward notation.
+# The 30 eval documents stay as they are, so later results stay comparable.
+EXTEND_QUOTA = {"math": 45, "physics": 30, "stat": 15, "econ": 5, "q-fin": 5}
+# Physics only from its notation-dense primary categories.
+DENSE_PHYSICS = ("hep-th", "gr-qc", "quant-ph", "math-ph", "cond-mat.stat-mech", "nlin.")
+
+
+def cmd_extend(args) -> None:
+    """Add train-only documents from unused candidates, and write them as their own manifest too.
+
+    Appends to config/corpus.jsonl (the only source of training documents) and writes the new
+    documents alone to --batch-out, which is what the export runs on. Documents replaced out
+    earlier are never brought back.
+    """
+    rows = [json.loads(ln) for ln in MANIFEST.read_text(encoding="utf-8").splitlines() if ln.strip()]
+    cands = [json.loads(ln) for ln in CANDIDATES.read_text(encoding="utf-8").splitlines() if ln.strip()]
+    used = {r["id"] for r in rows}
+    log = ROOT / "data/corpus/replacements.jsonl"
+    if log.exists():
+        used |= {json.loads(ln)["out"] for ln in log.read_text(encoding="utf-8").splitlines() if ln.strip()}
+    pool = [c for c in cands if c["id"] not in used
+            and (c["set"] != "physics" or c["categories"][0].startswith(DENSE_PHYSICS))]
+    chosen = [{**c, "split": "train"} for c in select(pool, EXTEND_QUOTA, args.seed, 0.0)]
+    fields = list(rows[0].keys())
+    new = [{k: c.get(k) for k in fields} for c in chosen]
+    MANIFEST.write_text("".join(json.dumps(r, ensure_ascii=False) + "\n"
+                                for r in sorted(rows + new, key=lambda r: (r["split"], r["set"], r["id"]))),
+                        encoding="utf-8")
+    args.batch_out.write_text("".join(json.dumps(r, ensure_ascii=False) + "\n"
+                                      for r in sorted(new, key=lambda r: (r["set"], r["id"]))), encoding="utf-8")
+    print(f"{len(new)} train documents added -> {MANIFEST.relative_to(ROOT)} "
+          f"(now {len(rows) + len(new)}); batch -> {args.batch_out.relative_to(ROOT)}", file=sys.stderr)
+    for key in ("set", "license"):
+        print(f"  by {key}: {dict(Counter(c[key] for c in new))}", file=sys.stderr)
+    print(f"  by year: {dict(sorted(Counter(c['created'][:4] for c in new).items()))}", file=sys.stderr)
+
+
 # -------------------------------------------------------------------------------------- download
 
 def pdf_name(arxiv_id: str) -> str:
@@ -323,13 +360,16 @@ def main() -> None:
     s = sub.add_parser("select")
     s.add_argument("--seed", type=int, default=2022)
     sub.add_parser("download")
+    e = sub.add_parser("extend")
+    e.add_argument("--seed", type=int, default=2026)
+    e.add_argument("--batch-out", type=Path, default=ROOT / "config/corpus-ext1.jsonl")
     r = sub.add_parser("replace")
     r.add_argument("ids", nargs="+")
     r.add_argument("--reason", required=True)
     r.add_argument("--seed", type=int, default=2022)
     args = ap.parse_args()
     {"harvest": cmd_harvest, "select": cmd_select, "download": cmd_download,
-     "replace": cmd_replace}[args.cmd](args)
+     "replace": cmd_replace, "extend": cmd_extend}[args.cmd](args)
 
 
 if __name__ == "__main__":

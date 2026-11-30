@@ -4,8 +4,11 @@
 set -uo pipefail
 cd "$(dirname "$0")/.."
 L=data/out/extend1.log; say() { echo "$(date +%T) $*" | tee -a "$L"; }
+# The export uses the pinned app build (rnmath.app_check.tool_path), not the copy on PATH.
+TOOL=$(.venv/bin/python -c "import sys; sys.path.insert(0, 'src'); from rnmath.app_check import tool_path; print(tool_path())")
+say "app tool: $TOOL"
 .venv/bin/python scripts/curate_arxiv.py download >> "$L" 2>&1; say "download: $(tail -1 "$L")"
-rail-narrator-interpret-export export --corpus config/corpus-ext1.jsonl --pdf-dir data/corpus/pdf \
+"$TOOL" export --corpus config/corpus-ext1.jsonl --pdf-dir data/corpus/pdf \
   --out data/out/corpus-ext1 >> data/out/extend1-export.log 2>&1; say "export exit $?: $(ls data/out/corpus-ext1 | wc -l) documents"
 K=(~/.local/bin/obsidian-keys run DEEPSEEK_API_KEY --)
 "${K[@]}" .venv/bin/python scripts/teacher.py generate-corpus data/out/corpus-ext1 --out-dir data/out/teacher-ext1 \

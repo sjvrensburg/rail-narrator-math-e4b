@@ -1,7 +1,7 @@
 """The rail-narrator interpretation prompt (default maths mode), as the app sends it.
 
 Ported from rail-narrator/src/RailNarrator.Inference/MathInterpreter.cs:
-  MathInterpretationPrompt.Version  = "math-interpret/5"
+  MathInterpretationPrompt.Version  = "math-interpret/6"
   MathInterpretationPrompt.System   = the system instruction below
   MathInterpretationPrompt.User     = build_user_text() below
   Formulas(...)                     = _formula_block() below

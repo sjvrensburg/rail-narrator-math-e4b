@@ -47,7 +47,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "src"))
 
-from rnmath import app_check, prompt  # noqa: E402
+from rnmath import app_check, prompt, symbols  # noqa: E402
 from rnmath.app_check import AppChecker  # noqa: E402
 
 BASE_URL = "https://api.deepseek.com"
@@ -245,15 +245,24 @@ def _run(jobs: list[tuple[dict, Path, Path, Path]], args, api_key: str) -> int:
             totals["calls"] += 1
 
     def work(job) -> dict:
-        rec, data_dir, _, _ = job
+        rec, data_dir = job[0], job[1]
+        # A fifth element is a student's refused first attempt (teacher.py repair): the teacher then
+        # answers only the app's repair turn for the student's answer, once, as the app would ask it.
+        student = job[4] if len(job) > 4 else None
         if stop.is_set():
             return {"rec": rec, "skip": True}
         if not rec.get("images"):
             return {"rec": rec, "error": "no image"}
         messages = _teacher_messages(rec, data_dir, guidance)
         attempts = []
+        turns = 2
+        if student:
+            attempts.append(student)
+            messages = [*messages, {"role": "assistant", "content": student["spoken"]},
+                        {"role": "user", "content": prompt.repair_request(student["app_problems"])}]
+            turns = 1
         try:
-            for turn in range(2):
+            for turn in range(turns):
                 res = _call(messages, api_key, args.thinking, args.max_tokens)
                 add_usage(res)
                 spoken, app_problems, rule_problems = _judge(res, rec, checker)
@@ -262,7 +271,7 @@ def _run(jobs: list[tuple[dict, Path, Path, Path]], args, api_key: str) -> int:
                                  "model": res["model"], "usage": res["usage"], "seconds": res["seconds"],
                                  "reasoning": res["reasoning"]})
                 # The app repairs only what its own validator refused, and only a finished answer.
-                if turn == 1 or not app_problems or res["finish_reason"] != "stop":
+                if turn == turns - 1 or not app_problems or res["finish_reason"] != "stop":
                     break
                 messages = [*messages, {"role": "assistant", "content": spoken},
                             {"role": "user", "content": prompt.repair_request(app_problems)}]
@@ -289,7 +298,7 @@ def _run(jobs: list[tuple[dict, Path, Path, Path]], args, api_key: str) -> int:
     try:
         with ThreadPoolExecutor(args.workers) as pool:
             for i, (job, r) in enumerate(zip(jobs, pool.map(work, jobs), strict=True), 1):
-                rec, data_dir, out_path, log_path = job
+                rec, data_dir, out_path, log_path = job[:4]
                 if r.get("skip"):
                     skipped += 1
                     continue
@@ -301,12 +310,21 @@ def _run(jobs: list[tuple[dict, Path, Path, Path]], args, api_key: str) -> int:
                     continue
                 attempts = r["attempts"]
                 final = attempts[-1]
+                if len(attempts) > 1:
+                    # A repair that passes "mostly reads notation" by dropping the passage's symbols
+                    # is not a target (operator's decision, 2026-11-30; rnmath.symbols).
+                    lost = symbols.symbol_loss_problem(attempts[0]["spoken"], final["spoken"],
+                                                       symbols.passage_text(rec))
+                    if lost and lost not in final["rule_problems"]:
+                        final["rule_problems"] = [*final["rule_problems"], lost]
                 problems = final["app_problems"] + final["rule_problems"]
                 repaired = len(attempts) > 1
                 outcome[("repaired " if repaired else "first ") + ("kept" if not problems else "dropped")] += 1
                 meta = {"teacher": MODEL, "teacher_model": final["model"], "thinking": args.thinking,
                         "guidance": guidance_id, "repaired": repaired,
                         "usage": [a["usage"] for a in attempts], "prompt_version": prompt.VERSION}
+                if attempts[0].get("source"):
+                    meta["first_source"] = attempts[0]["source"]
                 if not problems:
                     out = handle(out_path)
                     out.write(json.dumps(_make_row(rec, data_dir, out_path, attempts, meta),
@@ -440,6 +458,45 @@ def cmd_merge(args) -> None:
     print(f"{n} rows -> {args.out}", file=sys.stderr)
 
 
+def cmd_repair(args) -> None:
+    """The teacher's repair of the STUDENT's refused first answers (on-policy repair data).
+
+    Reads scripts/student_pass.py output, keeps answers the app refused (finished, with the app's
+    own problems), and asks the teacher the app's repair turn for each: the app request (with
+    teacher-only guidance), the student's cleaned answer, the app's RepairRequest. Rows are kept
+    only if the teacher's repair passes the app and the prompt rules; first_reply is the student's.
+    Train split only. Resumable through the log, like generate.
+    """
+    student = [json.loads(ln) for ln in args.student.read_text(encoding="utf-8").splitlines() if ln.strip()]
+    refused = {s["id"]: s for s in student
+               if s.get("finish") == "stop" and s.get("app_problems")}
+    records = {}
+    for f in sorted(args.root.glob("*/passages.jsonl")):
+        for ln in f.read_text(encoding="utf-8").splitlines():
+            r = json.loads(ln)
+            if r["id"] in refused:
+                if r.get("split") != "train":
+                    sys.exit(f"{r['id']} is not a train passage: refusing")
+                records[r["id"]] = (r, f.parent)
+    log_path = args.out.with_suffix(".log.jsonl")
+    done = _done_ids(log_path)
+    jobs = []
+    for i, s in refused.items():
+        if i in done or i not in records:
+            continue
+        first = {"reply": s["reply"], "spoken": s["spoken"], "app_problems": s["app_problems"],
+                 "rule_problems": s.get("rule_problems", []), "finish_reason": "stop",
+                 "model": args.student_model, "usage": {}, "seconds": 0, "reasoning": "",
+                 "source": f"student:{args.student_model}"}
+        rec, d = records[i]
+        jobs.append((rec, d, args.out, log_path, first))
+    if args.limit:
+        jobs = jobs[: args.limit]
+    print(f"{len(refused)} refused student answers; {len(done)} already repaired; {len(jobs)} to send",
+          file=sys.stderr)
+    sys.exit(_run(jobs, args, _api_key()))
+
+
 def _teacher_args(g) -> None:
     g.add_argument("--thinking", choices=THINKING, required=True,
                    help="off, or the reasoning effort; required so the mode is never a silent default")
@@ -474,13 +531,19 @@ def main() -> None:
     rf = sub.add_parser("refilter", help="rebuild rows from the logs under the current prompt rules; no API call")
     rf.add_argument("root", type=Path, help="export root")
     rf.add_argument("--out-dir", type=Path, default=ROOT / "data/out/teacher")
+    rp = sub.add_parser("repair", help="the teacher's repair of a student's refused answers; resumable")
+    rp.add_argument("student", type=Path, help="scripts/student_pass.py output")
+    rp.add_argument("out", type=Path, help="rows file; put it beside the other training files")
+    rp.add_argument("--root", type=Path, required=True, help="export root the student answered")
+    rp.add_argument("--student-model", required=True, help="name recorded as the first answer's source")
+    _teacher_args(rp)
     m = sub.add_parser("merge", help="per-document rows -> one training file")
     m.add_argument("out", type=Path)
     m.add_argument("--out-dir", type=Path, default=ROOT / "data/out/teacher")
     m.add_argument("--split", default="train")
     args = ap.parse_args()
     {"probe": cmd_probe, "generate": cmd_generate, "generate-corpus": cmd_generate_corpus,
-     "refilter": cmd_refilter, "merge": cmd_merge}[args.cmd](args)
+     "refilter": cmd_refilter, "merge": cmd_merge, "repair": cmd_repair}[args.cmd](args)
 
 
 if __name__ == "__main__":

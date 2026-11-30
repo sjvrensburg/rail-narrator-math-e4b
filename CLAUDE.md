@@ -23,7 +23,9 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 - **No hand-written training rows.** Targets come only from the teacher. A row is kept only if the
   app's own validator accepts it (`rail-narrator-interpret-export check`, via `rnmath.app_check`) and
   it passes `speech_check`'s prompt rules; the app's length rule replaces ours. A refused first answer
-  gets the app's one repair turn, as in the app (operator's decision, 2026-11-29).
+  gets the app's one repair turn, as in the app (operator's decision, 2026-11-29). A repair that
+  passes "mostly reads notation" by dropping the passage's symbols is refused too
+  (`rnmath.symbols`; operator's decision, 2026-11-30; rail-narrator#104).
 - **Licensed corpus only.** Training and eval documents come only from `config/corpus.jsonl`
   (arXiv, pre-2023, CC0/CC BY/CC BY-SA; built by `scripts/curate_arxiv.py`). The earlier garch,
   caporin and francq papers have unknown licenses and stay out (operator's decision, 2026-11-29);

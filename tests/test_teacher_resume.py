@@ -76,3 +76,37 @@ def test_stops_on_402_and_resumes(tmp_path, monkeypatch):
 def test_refuses_eval_split(tmp_path):
     with pytest.raises(SystemExit, match="refusing split"):
         teacher.cmd_generate_corpus(Namespace(**{**vars(_args(tmp_path, tmp_path)), "split": "eval"}))
+
+
+def test_repair_of_student_answers(tmp_path, monkeypatch):
+    """teacher.py repair: one call per refused student answer, the student's answer as first_reply."""
+    root = _export(tmp_path, 3)
+    student = tmp_path / "student.jsonl"
+    rows = [{"id": "p0", "finish": "stop", "reply": "x", "spoken": "x sub t", "rule_problems": [],
+             "app_problems": ["It mostly reads notation (2 of 3 words)."]},
+            {"id": "p1", "finish": "stop", "reply": "ok", "spoken": "ok", "app_problems": [], "rule_problems": []},
+            {"id": "p2", "finish": "length", "reply": "...", "spoken": "...", "rule_problems": [],
+             "app_problems": ["cut off (length)"]}]
+    student.write_text("".join(json.dumps(r) + "\n" for r in rows))
+    monkeypatch.setenv(teacher.KEY_ENV, "test-not-a-key")
+    monkeypatch.setattr(teacher, "_balance", lambda key: "test")
+    seen = []
+
+    def fake_call(messages, api_key, thinking="off", max_tokens=None):
+        seen.append(messages)
+        return {"content": REPLY, "reasoning": "", "finish_reason": "stop", "model": "m",
+                "usage": {"prompt_cache_miss_tokens": 10, "completion_tokens": 5}, "seconds": 0.1}
+
+    monkeypatch.setattr(teacher, "_call", fake_call)
+    out = tmp_path / "repairs.jsonl"
+    args = Namespace(student=student, out=out, root=root, student_model="r2", thinking="off",
+                     max_tokens=None, workers=1, limit=None, guidance=None)
+    with pytest.raises(SystemExit) as done:
+        teacher.cmd_repair(args)
+    assert done.value.code == 0
+    assert len(seen) == 1  # only p0: p1 was accepted, p2 was cut off (the app does not repair those)
+    assert seen[0][-2] == {"role": "assistant", "content": "x sub t"}
+    assert seen[0][-1]["role"] == "user" and "mostly reads notation" in seen[0][-1]["content"]
+    row = json.loads(out.read_text())
+    assert row["id"] == "p0" and row["first_reply"] == "x sub t" and row["target"] == REPLY
+    assert row["first_source"] == "student:r2" and row["repaired"] is True

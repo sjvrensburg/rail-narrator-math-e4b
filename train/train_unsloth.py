@@ -76,6 +76,23 @@ def main() -> None:
     if total != EXPECTED_TRAINABLE:
         sys.exit(f"trainable {total:,} != {EXPECTED_TRAINABLE:,} from the peft run: refusing")
 
+    init = cfg["model"].get("init_adapter")
+    if init:
+        # Continue from an earlier adapter: same modules, so every saved tensor must load, and no
+        # LoRA B may stay at its zero initialisation.
+        from peft import set_peft_model_state_dict
+        from safetensors.torch import load_file
+
+        saved = load_file(str(ROOT / init / "adapter_model.safetensors"))
+        res = set_peft_model_state_dict(model, saved)
+        if res.unexpected_keys:
+            sys.exit(f"{init}: {len(res.unexpected_keys)} saved tensors did not load, e.g. "
+                     f"{res.unexpected_keys[:3]}: refusing")
+        zero_b = [n for n, p in model.named_parameters() if "lora_B" in n and not p.any()]
+        if zero_b:
+            sys.exit(f"{init}: {len(zero_b)} LoRA B tensors still zero after loading: refusing")
+        print(f"initialised from {init}: {len(saved)} tensors")
+
     trainer = Trainer(model=model, args=train_vlm.training_args(cfg, bool(eval_rows), False),
                       train_dataset=train_vlm.row_dataset(processor, train_rows, max_len),
                       eval_dataset=(train_vlm.row_dataset(processor, eval_rows, max_len)

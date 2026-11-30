@@ -37,13 +37,22 @@ def read_jsonl(path: Path) -> list[dict]:
 
 
 def conversation(record: dict, images: list, with_reply: bool) -> list[dict]:
-    """HF chat format: image placeholders in the user turn, the images are passed to the processor."""
+    """HF chat format: image placeholders in the user turn, the images are passed to the processor.
+
+    A record with `repair_turn` set is the app's repair exchange: the teacher's refused first answer
+    (as the app cleaned it), then the app's RepairRequest for the problems its validator found, then
+    the repaired answer as the reply. Only the final reply carries loss (everything before it is the
+    prompt), so the refused first answer is context, never a target."""
     user_content = [{"type": "image"} for _ in images]
     user_content.append({"type": "text", "text": prompt.build_user_text_from_record(record)})
     msgs = [
         {"role": "system", "content": [{"type": "text", "text": prompt.SYSTEM}]},
         {"role": "user", "content": user_content},
     ]
+    if record.get("repair_turn"):
+        msgs.append({"role": "assistant", "content": [{"type": "text", "text": record["first_reply"]}]})
+        msgs.append({"role": "user", "content": [
+            {"type": "text", "text": prompt.repair_request(record["first_problems"])}]})
     if with_reply:
         msgs.append({"role": "assistant", "content": [{"type": "text", "text": record["target"]}]})
     return msgs

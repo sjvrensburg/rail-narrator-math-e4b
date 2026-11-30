@@ -1,16 +1,18 @@
 """Gate: does a served model narrate held-out passages within the rules the app's prompt states?
 
-Run it for the stock model and for the fine-tune, on the same held-out PASSAGES (not targets), on
-the same night, through an OpenAI-compatible endpoint that accepts images (llama-server with the
-mmproj, or any compatible server). Requests are the same ones the teacher receives (scripts/teacher.py).
+Run it for the stock model and for the fine-tune, on the same held-out PASSAGES (not targets),
+through an OpenAI-compatible endpoint that accepts images (llama-server with the mmproj, or any
+compatible server). Requests are the same ones the teacher receives (scripts/teacher.py).
 
-    python eval/gate.py data/out/eval/passages.jsonl --endpoint http://<host>:<port>/v1 --model base
-    python eval/gate.py data/out/eval/passages.jsonl --endpoint http://<host>:<port>/v1 --model tuned
+    python eval/gate.py --root data/out/corpus --split eval --endpoint http://<host>:<port>/v1 --model stock
+    python eval/gate.py data/out/compare/passages.jsonl --endpoint ... --model tuned
 
-The checks are the application's own validator (rail-narrator-interpret-export check) on the FIRST
-answer, plus the prompt rules it does not test (rnmath.app_check); the app's repair turn is not
-used. They do not judge meaning. Read a sample by hand
-(--report writes every reply) before trusting a pass. Thresholds are PROVISIONAL (config/train.toml).
+Judging is the application's own validator (rail-narrator-interpret-export check) plus the prompt
+rules it does not test (rnmath.app_check). As in the app, an answer its validator refuses gets one
+repair turn (the cleaned reply, then the app's RepairRequest); a cut-off answer is a failure and is
+not repaired. Two rates are reported: the first answer, and what the app would speak after repair.
+Neither judges meaning: read a sample by hand (--report writes every reply). Thresholds are
+PROVISIONAL (config/train.toml).
 """
 
 from __future__ import annotations
@@ -21,69 +23,133 @@ import sys
 import tomllib
 import urllib.request
 from collections import Counter
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "src"))
 sys.path.insert(0, str(ROOT / "scripts"))
 
-from rnmath.app_check import AppChecker, prompt_rule_problems  # noqa: E402
 from teacher import _messages  # noqa: E402  (the same request builder as the teacher)
 
+from rnmath import prompt  # noqa: E402
+from rnmath.app_check import AppChecker, prompt_rule_problems  # noqa: E402
 
-def ask(endpoint: str, model: str, messages: list[dict], max_tokens: int) -> str:
+
+def ask(endpoint: str, model: str, messages: list[dict], max_tokens: int) -> tuple[str, str]:
     body = json.dumps({"model": model, "messages": messages, "temperature": 0,
                        "max_tokens": max_tokens,
                        "chat_template_kwargs": {"enable_thinking": False}}).encode()
     req = urllib.request.Request(endpoint.rstrip("/") + "/chat/completions", data=body,
                                  headers={"Content-Type": "application/json"})
-    with urllib.request.urlopen(req, timeout=300) as r:
-        return json.load(r)["choices"][0]["message"]["content"] or ""
+    with urllib.request.urlopen(req, timeout=600) as r:
+        choice = json.load(r)["choices"][0]
+    return (choice["message"]["content"] or "").strip(), choice.get("finish_reason") or "stop"
+
+
+def load(args) -> list[tuple[dict, Path]]:
+    """(record, image dir) for every passage with images."""
+    files = sorted(args.root.glob("*/passages.jsonl")) if args.root else [args.passages]
+    out = []
+    for f in files:
+        for ln in f.read_text(encoding="utf-8").splitlines():
+            if not ln.strip():
+                continue
+            r = json.loads(ln)
+            if r.get("images") and (not args.split or r.get("split") == args.split):
+                out.append((r, f.parent))
+    if args.limit:
+        out = out[: args.limit]
+    return out
 
 
 def main() -> None:
     ap = argparse.ArgumentParser()
-    ap.add_argument("passages", type=Path, help="passages.jsonl of the HELD-OUT documents")
+    ap.add_argument("passages", type=Path, nargs="?", help="a passages.jsonl of HELD-OUT documents")
+    ap.add_argument("--root", type=Path, help="an export root instead: every */passages.jsonl under it")
+    ap.add_argument("--split", default=None, help="keep only records with this split (use eval)")
     ap.add_argument("--endpoint", required=True)
     ap.add_argument("--model", required=True)
     ap.add_argument("--max-tokens", type=int, default=600)
+    ap.add_argument("--workers", type=int, default=4)
+    ap.add_argument("--limit", type=int, default=None)
     ap.add_argument("--report", type=Path, default=None)
     args = ap.parse_args()
+    if bool(args.passages) == bool(args.root):
+        sys.exit("give a passages file or --root, not both")
+    if args.root and args.split != "eval":
+        sys.exit("with --root, pass --split eval: the gate runs on held-out documents only")
 
     gate = tomllib.loads((ROOT / "config/train.toml").read_text(encoding="utf-8"))["gate"]
-    records = [json.loads(ln) for ln in args.passages.read_text(encoding="utf-8").splitlines() if ln.strip()]
-    records = [r for r in records if r.get("images")]
-    data_dir = args.passages.parent
-    stats, reasons, rows = Counter(), Counter(), []
+    jobs = load(args)
     checker = AppChecker()
-    for rec in records:
-        stats["n"] += 1
-        try:
-            reply = ask(args.endpoint, args.model, _messages(rec, data_dir), args.max_tokens).strip()
-        except Exception as e:
-            stats["request_failed"] += 1
-            rows.append({"id": rec["id"], "error": str(e)})
-            continue
-        # The first answer, judged as the app judges it, plus the prompt rules the app does not test.
-        v = checker.verdict(reply, rec)
-        problems = v["problems"] + prompt_rule_problems(v["spoken"], rec)
-        if problems:
-            for p in problems:
-                reasons[p.split(":")[0].split(" (")[0].strip().rstrip(".")] += 1
-        else:
-            stats["passed"] += 1
-        rows.append({"id": rec["id"], "reply": reply, "problems": problems})
 
+    def judge(reply: str, finish: str, rec: dict) -> tuple[str, list[str], list[str]]:
+        if finish != "stop":
+            return reply, [f"cut off ({finish})"], []
+        v = checker.verdict(reply, rec)
+        return v["spoken"], v["problems"], prompt_rule_problems(v["spoken"], rec)
+
+    def run(job) -> dict:
+        rec, data_dir = job
+        messages = _messages(rec, data_dir)
+        attempts = []
+        try:
+            for turn in range(2):
+                reply, finish = ask(args.endpoint, args.model, messages, args.max_tokens)
+                spoken, app_p, rule_p = judge(reply, finish, rec)
+                attempts.append({"reply": reply, "finish": finish, "app_problems": app_p,
+                                 "rule_problems": rule_p})
+                # The app repairs only what its own validator refused, and only a finished answer.
+                if turn == 1 or not app_p or finish != "stop":
+                    break
+                messages = [*messages, {"role": "assistant", "content": spoken},
+                            {"role": "user", "content": prompt.repair_request(app_p)}]
+        except Exception as e:
+            return {"id": rec["id"], "error": str(e)}
+        return {"id": rec["id"], "kind": rec["kind"], "attempts": attempts}
+
+    stats, first_reasons, final_reasons, rows = Counter(), Counter(), Counter(), []
+
+    def tally(counter: Counter, problems: list[str]) -> None:
+        for p in problems:
+            counter[p.split(":")[0].split(" (")[0].strip().rstrip(".")] += 1
+
+    with ThreadPoolExecutor(args.workers) as pool:
+        for i, r in enumerate(pool.map(run, jobs), 1):
+            rows.append(r)
+            stats["n"] += 1
+            if "error" in r:
+                stats["request_failed"] += 1
+                continue
+            first, last = r["attempts"][0], r["attempts"][-1]
+            first_p = first["app_problems"] + first["rule_problems"]
+            last_p = last["app_problems"] + last["rule_problems"]
+            stats["first_passed"] += not first_p
+            stats["final_passed"] += not last_p
+            stats["repaired"] += len(r["attempts"]) > 1
+            tally(first_reasons, first_p)
+            tally(final_reasons, last_p)
+            if i % 200 == 0:
+                print(f"  {i}/{len(jobs)}: first {stats['first_passed'] / i:.1%}, "
+                      f"after repair {stats['final_passed'] / i:.1%}", flush=True)
     checker.close()
+
     n = stats["n"] or 1
-    rate = stats["passed"] / n
-    print(f"model {args.model}: n={stats['n']}  request failures={stats['request_failed']}")
-    print(f"  first answer the app would speak  {rate:6.1%}  (gate >= {gate['min_pass_rate']:.0%})")
-    for reason, count in reasons.most_common():
+    first_rate, final_rate = stats["first_passed"] / n, stats["final_passed"] / n
+    print(f"model {args.model}: n={stats['n']}  request failures={stats['request_failed']}  "
+          f"repair turns={stats['repaired']}")
+    print(f"  first answer passes            {first_rate:6.1%}")
+    for reason, count in first_reasons.most_common():
         print(f"    broke '{reason}': {count}")
-    print("PASS" if rate >= gate["min_pass_rate"] else "FAIL")
+    print(f"  the app would speak (repaired) {final_rate:6.1%}  (gate >= {gate['min_pass_rate']:.0%})")
+    for reason, count in final_reasons.most_common():
+        print(f"    still broke '{reason}': {count}")
+    print("PASS" if final_rate >= gate["min_pass_rate"] else "FAIL")
     if args.report:
-        args.report.write_text("\n".join(json.dumps(r, ensure_ascii=False) for r in rows) + "\n", encoding="utf-8")
+        args.report.parent.mkdir(parents=True, exist_ok=True)
+        args.report.write_text("\n".join(json.dumps(r, ensure_ascii=False) for r in rows) + "\n",
+                               encoding="utf-8")
 
 
 if __name__ == "__main__":

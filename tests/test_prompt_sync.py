@@ -60,11 +60,15 @@ def test_user_template_fragments_present():
 
 
 def test_repair_request_matches():
-    """The repair turn's wording, as the C# concatenates it."""
+    """The repair turn's wording, as the C# concatenates it (with the math-interpret/6 keep-names
+    sentence only for a "mostly reads notation" refusal)."""
     src = CS.read_text(encoding="utf-8")
     m = re.search(r'RepairRequest\(IReadOnlyList<string> problems\) =>\s*(.*?);\n', src, re.DOTALL)
     assert m, "RepairRequest not found"
-    literals = re.findall(r'"((?:[^"\\]|\\.)*)"', m.group(1))
-    cs_head, cs_tail = literals[0], "".join(literals[2:]).replace('\\"', '"')
-    assert literals[1] == " "  # string.Join(" ", problems)
-    assert prompt.repair_request(["A.", "B."]) == cs_head + "A. B." + cs_tail
+    lit = [x.replace('\\"', '"') for x in re.findall(r'"((?:[^"\\]|\\.)*)"', m.group(1))]
+    assert len(lit) == 9 and lit[1] == " " and lit[7] == ""  # head, join, base x2, keep x3, else "", end
+    head, base, keep, end = lit[0], lit[2] + lit[3], lit[4] + lit[5] + lit[6], lit[8]
+    assert prompt.repair_request(["A.", "B."]) == head + "A. B." + base + end
+    mostly = prompt.MOSTLY_NOTATION_PROBLEM + " (9 of 16 words) instead of saying what it means."
+    assert prompt.repair_request([mostly]) == head + mostly + base + keep + end
+    assert f'MostlyNotationProblem = "{prompt.MOSTLY_NOTATION_PROBLEM}"' in src

@@ -14,7 +14,7 @@ the app keys its answers on the version, and so should any training data.
 
 from __future__ import annotations
 
-VERSION = "math-interpret/5"
+VERSION = "math-interpret/6"
 
 SYSTEM = """\
 You are the narrator of an academic document that is being read aloud, passage by passage,
@@ -138,11 +138,17 @@ def build_user_text_from_record(record: dict) -> str:
 
 # The complaint the app sends for its one repair turn (MathAnswerText.RepairRequest).
 _REPAIR_HEAD = "That cannot be spoken as it is: "
-_REPAIR_TAIL = (" Say it again, briefly, preferring plain language; any notation you keep must be written "
-                "as it is spoken (\"sigma squared\", \"x sub t\"), never as symbols. "
-                "Output only the words to speak.")
+_REPAIR_BASE = (" Say it again, briefly, preferring plain language; any notation you keep must be written "
+                "as it is spoken (\"sigma squared\", \"x sub t\"), never as symbols. ")
+# Added for a "mostly reads notation" refusal in math-interpret/6 (rail-narrator#104).
+MOSTLY_NOTATION_PROBLEM = "It mostly reads notation"
+_REPAIR_KEEP_NAMES = ("Keep the name of each symbol the passage defines or the text goes on to use, said once beside "
+                      "its meaning (\"the lengths of the bisectors, d sub alpha, d sub beta and d sub gamma\"); "
+                      "it is the expressions read out symbol by symbol that should become plain language. ")
+_REPAIR_END = "Output only the words to speak."
 
 
 def repair_request(problems: list[str]) -> str:
-    """The app's repair turn for the problems its validator found."""
-    return _REPAIR_HEAD + " ".join(problems) + _REPAIR_TAIL
+    """The app's repair turn for the problems its validator found (MathAnswerText.RepairRequest)."""
+    keep = _REPAIR_KEEP_NAMES if any(p.startswith(MOSTLY_NOTATION_PROBLEM) for p in problems) else ""
+    return _REPAIR_HEAD + " ".join(problems) + _REPAIR_BASE + keep + _REPAIR_END

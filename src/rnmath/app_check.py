@@ -14,18 +14,28 @@ One long-running `check` process answers one JSON line per question; calls are s
 from __future__ import annotations
 
 import json
+import os
 import shutil
 import subprocess
 import threading
+from pathlib import Path
 
 from rnmath import speech_check
 
 TOOL = "rail-narrator-interpret-export"
+# The app's validator moves with the app (prompt math-interpret/6 changed it, rail-narrator#104), so
+# the project pins its own build: $RNMATH_APP_TOOL, else artifacts/app-tool (see SOURCE.txt there),
+# else the copy on PATH.
+LOCAL_TOOL = Path(__file__).resolve().parents[2] / "artifacts/app-tool" / TOOL
+
+
+def tool_path() -> str | None:
+    return os.environ.get("RNMATH_APP_TOOL") or (str(LOCAL_TOOL) if LOCAL_TOOL.exists() else shutil.which(TOOL))
 
 
 class AppChecker:
     def __init__(self, tool: str | None = None) -> None:
-        exe = tool or shutil.which(TOOL)
+        exe = tool or tool_path()
         if not exe:
             raise RuntimeError(f"{TOOL} is not on PATH; it is the application's own answer check.")
         self._proc = subprocess.Popen([exe, "check", "-", "--field", "reply"], stdin=subprocess.PIPE,

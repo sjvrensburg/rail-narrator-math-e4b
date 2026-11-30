@@ -9,6 +9,10 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
   the contract. Follow it; do not change the task to suit the model.
 - **Prompt sync.** `src/rnmath/prompt.py` is ported from `MathInterpreter.cs`. If the C# changes, update
   the Python, bump `VERSION` on both sides, and run `pytest`. `tests/test_prompt_sync.py` must pass.
+  The app's validator is pinned too: `rnmath.app_check` uses `artifacts/app-tool/` (a build of
+  rail-narrator's `tools/RailNarrator.InterpretExport`, commit in `SOURCE.txt`) before the copy on PATH.
+  When the app's prompt or validator moves, rebuild it there and re-judge stored answers
+  (`scripts/rejudge.py`); results judged by different validator versions are not comparable.
 - **Exports are the source of inputs.** Requests come from `rail-narrator/tools/RailNarrator.InterpretExport`,
   which reuses the app's own planner and crops. Do not re-implement cropping here.
 - **Teacher is DeepSeek (operator's decision).** Keys come only through `obsidian-keys run DEEPSEEK_API_KEY --`.

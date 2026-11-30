@@ -36,15 +36,26 @@ from rnmath import prompt  # noqa: E402
 from rnmath.app_check import AppChecker, prompt_rule_problems  # noqa: E402
 
 
-def ask(endpoint: str, model: str, messages: list[dict], max_tokens: int) -> tuple[str, str]:
+def ask_full(endpoint: str, model: str, messages: list[dict], max_tokens: int, think: bool = False) -> dict:
+    """One answer with its metadata: content, finish reason, the thinking (if the server returns it
+    separately) and token usage. With think=True the model's thinking mode is on (Gemma 4)."""
     body = json.dumps({"model": model, "messages": messages, "temperature": 0,
                        "max_tokens": max_tokens,
-                       "chat_template_kwargs": {"enable_thinking": False}}).encode()
+                       "chat_template_kwargs": {"enable_thinking": think}}).encode()
     req = urllib.request.Request(endpoint.rstrip("/") + "/chat/completions", data=body,
                                  headers={"Content-Type": "application/json"})
     with urllib.request.urlopen(req, timeout=600) as r:
-        choice = json.load(r)["choices"][0]
-    return (choice["message"]["content"] or "").strip(), choice.get("finish_reason") or "stop"
+        res = json.load(r)
+    choice = res["choices"][0]
+    msg = choice["message"]
+    return {"content": (msg.get("content") or "").strip(), "finish": choice.get("finish_reason") or "stop",
+            "reasoning": (msg.get("reasoning_content") or "").strip(), "usage": res.get("usage", {})}
+
+
+def ask(endpoint: str, model: str, messages: list[dict], max_tokens: int) -> tuple[str, str]:
+    """The app's request with thinking off: (answer, finish reason)."""
+    r = ask_full(endpoint, model, messages, max_tokens)
+    return r["content"], r["finish"]
 
 
 def load(args) -> list[tuple[dict, Path]]:
@@ -71,6 +82,8 @@ def main() -> None:
     ap.add_argument("--endpoint", required=True)
     ap.add_argument("--model", required=True)
     ap.add_argument("--max-tokens", type=int, default=600)
+    ap.add_argument("--think", action="store_true",
+                    help="thinking mode on (a model trained with thinking notes); raise --max-tokens to match")
     ap.add_argument("--workers", type=int, default=4)
     ap.add_argument("--limit", type=int, default=None)
     ap.add_argument("--report", type=Path, default=None)
@@ -96,10 +109,12 @@ def main() -> None:
         attempts = []
         try:
             for turn in range(2):
-                reply, finish = ask(args.endpoint, args.model, messages, args.max_tokens)
+                res = ask_full(args.endpoint, args.model, messages, args.max_tokens, args.think)
+                reply, finish = res["content"], res["finish"]
                 spoken, app_p, rule_p = judge(reply, finish, rec)
                 attempts.append({"reply": reply, "finish": finish, "app_problems": app_p,
-                                 "rule_problems": rule_p})
+                                 "rule_problems": rule_p, "reasoning": res["reasoning"],
+                                 "completion_tokens": res["usage"].get("completion_tokens")})
                 # The app repairs only what its own validator refused, and only a finished answer.
                 if turn == 1 or not app_p or finish != "stop":
                     break
@@ -145,6 +160,12 @@ def main() -> None:
     print(f"  the app would speak (repaired) {final_rate:6.1%}  (gate >= {gate['min_pass_rate']:.0%})")
     for reason, count in final_reasons.most_common():
         print(f"    still broke '{reason}': {count}")
+    toks = sorted(r["attempts"][0]["completion_tokens"] for r in rows
+                  if "attempts" in r and r["attempts"][0].get("completion_tokens") is not None)
+    if toks:
+        thought = [len(r["attempts"][0].get("reasoning", "").split()) for r in rows if "attempts" in r]
+        print(f"  first-answer tokens generated: median {toks[len(toks) // 2]}, p90 {toks[9 * len(toks) // 10]}, "
+              f"max {toks[-1]}; thinking words median {sorted(thought)[len(thought) // 2]}")
     print("PASS" if final_rate >= gate["min_pass_rate"] else "FAIL")
     if args.report:
         args.report.parent.mkdir(parents=True, exist_ok=True)

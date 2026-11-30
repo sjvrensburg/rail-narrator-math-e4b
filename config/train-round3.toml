@@ -1,0 +1,53 @@
+# ROUND 3 (option 1): continue from round 2 on on-policy repairs (the student's own refused answers,
+# repaired by the teacher) + the teacher's own repairs, symbol filter applied, + replay.
+# Built by: scripts/make_repair_set.py --extra data/out/onpolicy-repairs-r2.jsonl --out data/out/targets-round3.jsonl
+# Everything not marked ROUND 3 is round 2's value.
+# Hyperparameters for the Gemma-4-E4B interpreter (app default: MathMode.Interpret, image + text).
+# Loaded by train/train_vlm.py and eval/gate.py.
+# LoRA settings follow cavegemma-e4b/training/config_e4b.toml (r16, a32, the same regex).
+
+[model]
+# Local path written by scripts/fetch_base.sh. Same pinned revision as cavegemma-e4b, so both
+# adapters start from identical weights and the same chat template.
+base = "artifacts/base/gemma-4-E4B-it"
+max_seq_length = 3072          # PROVISIONAL: crop image tokens + text + a short reply; check in --prepare-only
+dtype = "bfloat16"
+attn_implementation = "sdpa"
+init_adapter = "artifacts/adapter-round2/final"   # ROUND 3: start from round 2
+
+[lora]
+r = 16
+alpha = 32
+dropout = 0.0
+bias = "none"
+# Text decoder only: the vision and audio towers keep the stock mmproj valid.
+target_modules_regex = 'model\.language_model\.layers\.\d+\.(self_attn\.(q|k|v|o)_proj|mlp\.(gate|up|down)_proj)'
+
+[data]
+# Rows from scripts/teacher.py generate. Eval rows come from DIFFERENT documents (split by document).
+train_path = "data/out/targets-round3.jsonl"   # ROUND 3
+eval_path = "data/out/targets-eval.jsonl"
+
+[train]
+output_dir = "artifacts/adapter-round3"   # ROUND 3
+num_train_epochs = 1           # operator's choice 2026-11-29: one pass (~12 h with Unsloth), then gate
+per_device_train_batch_size = 1
+gradient_accumulation_steps = 16
+learning_rate = 1e-4           # ROUND 2: half of round 1, continuing from a trained adapter
+lr_scheduler_type = "cosine"
+warmup_ratio = 0.05
+weight_decay = 0.01
+optim = "adamw_torch"
+bf16 = true
+# Off for train_unsloth.py (smoke: 2.1x plain peft, ~46 GiB peak, same losses). Plain peft with it
+# on peaked at 72.9 GiB; set true before running train_vlm.py.
+gradient_checkpointing = false
+logging_steps = 10
+save_steps = 50
+save_total_limit = 3
+seed = 42
+
+# PROVISIONAL. Share of held-out passages whose narration passes every mechanical check
+# (rnmath.speech_check). Set from a baseline run of the stock model, then fixed.
+[gate]
+min_pass_rate = 0.90

@@ -74,3 +74,12 @@ Gate = after the app's repair turn, all 2,955 eval passages. Meaning = blind che
 
 DeepSeek ≈ $30 (all teacher work, notes, references, repairs). HF Jobs: think1 ≈ $5 + smoke tests.
 DeepSeek budget is final at $59.54 (2026-12-01).
+
+## Re-running the recipe (operator, 2026-12-01)
+
+The finished recipe may be re-run from scratch, possibly on another Gemma 4 variant. Student-independent
+artifacts are reused (corpus, exports, ~27.7k teacher targets, thinking notes, eval references), so a
+re-run costs mainly GPU time plus ~$1-2 of DeepSeek per on-policy repair round. To make the recipe
+variant-agnostic, move into one model profile: base id + revision, LoRA target regex and the expected
+trainable-parameter guard (`train_unsloth.py`), mmproj path and GGUF name (`serve_e4b.sh`,
+`merge_and_gguf.sh`), and `max_seq_length`.

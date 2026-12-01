@@ -193,6 +193,29 @@ def _judge(res: dict, rec: dict, checker: AppChecker) -> tuple[str, list[str], l
     return v["spoken"], v["problems"], app_check.prompt_rule_problems(v["spoken"], rec), v["speakable"]
 
 
+def _target(attempts: list[dict], rec: dict) -> tuple[int | None, list[str]]:
+    """(the attempt that becomes the target, the problems that keep it out; none if it is kept).
+
+    The target is what the app speaks (operator's decision, 2026-12-01): the last answer if the
+    app accepted it, else the first answer refused for style alone (math-interpret/7,
+    rail-narrator#109; app_check.spoken_after_repair). It must also pass the prompt rules, and a
+    repair must not drop the passage's symbols (operator's decision, 2026-11-30; rnmath.symbols).
+    A student's first answer (teacher.py repair) is never a target. The symbol-loss problem is
+    added to the attempt's rule_problems, so the log shows it.
+    """
+    k = app_check.spoken_after_repair(attempts)
+    if k is None:
+        return None, attempts[-1]["app_problems"] + attempts[-1]["rule_problems"]
+    if k == 0 and attempts[0].get("source"):
+        return None, ["the app would speak the student's own answer"]
+    chosen = attempts[k]
+    if k > 0:
+        lost = symbols.symbol_loss_problem(attempts[0]["spoken"], chosen["spoken"], symbols.passage_text(rec))
+        if lost and lost not in chosen["rule_problems"]:
+            chosen["rule_problems"] = [*chosen["rule_problems"], lost]
+    return k, list(chosen["rule_problems"])
+
+
 def _done_ids(log_path: Path) -> set[str]:
     """Passages already answered (kept or dropped) in an earlier run; failed requests are retried."""
     if not log_path.exists():
@@ -207,7 +230,10 @@ def _done_ids(log_path: Path) -> set[str]:
 
 
 def _make_row(rec: dict, data_dir: Path, out_path: Path, attempts: list[dict], meta: dict) -> dict:
-    """A training row: the passage, its final answer as the app speaks it, and how it was made."""
+    """A training row: the passage, its final answer as the app speaks it, and how it was made.
+
+    `attempts` ends at the target (attempts[:k + 1] for _target's k): a first answer kept after a
+    failed repair is a plain first-answer row, with no repair turn."""
     # Image paths are written relative to the OUTPUT file, where train_vlm.py resolves them.
     images = [os.path.relpath(data_dir / rel, out_path.parent) for rel in rec.get("images", [])]
     row = {**rec, "images": images, "target": attempts[-1]["spoken"], **meta}
@@ -309,25 +335,21 @@ def _run(jobs: list[tuple[dict, Path, Path, Path]], args, api_key: str) -> int:
                     log.flush()
                     continue
                 attempts = r["attempts"]
-                final = attempts[-1]
-                if len(attempts) > 1:
-                    # A repair that passes "mostly reads notation" by dropping the passage's symbols
-                    # is not a target (operator's decision, 2026-11-30; rnmath.symbols).
-                    lost = symbols.symbol_loss_problem(attempts[0]["spoken"], final["spoken"],
-                                                       symbols.passage_text(rec))
-                    if lost and lost not in final["rule_problems"]:
-                        final["rule_problems"] = [*final["rule_problems"], lost]
-                problems = final["app_problems"] + final["rule_problems"]
-                repaired = len(attempts) > 1
-                outcome[("repaired " if repaired else "first ") + ("kept" if not problems else "dropped")] += 1
+                k, problems = _target(attempts, rec)
+                final = attempts[-1 if k is None else k]
+                repaired = k is not None and k > 0
+                kept_for_style = k is not None and bool(final["app_problems"])
+                outcome[("repaired " if repaired else "first ") + ("kept for style " if kept_for_style else "")
+                        + ("kept" if not problems else "dropped")] += 1
                 meta = {"teacher": MODEL, "teacher_model": final["model"], "thinking": args.thinking,
-                        "guidance": guidance_id, "repaired": repaired,
+                        "guidance": guidance_id, "repaired": repaired, "spoken_attempt": k,
+                        "kept_for_style": kept_for_style,
                         "usage": [a["usage"] for a in attempts], "prompt_version": prompt.VERSION}
                 if attempts[0].get("source"):
                     meta["first_source"] = attempts[0]["source"]
                 if not problems:
                     out = handle(out_path)
-                    out.write(json.dumps(_make_row(rec, data_dir, out_path, attempts, meta),
+                    out.write(json.dumps(_make_row(rec, data_dir, out_path, attempts[:k + 1], meta),
                                          ensure_ascii=False) + "\n")
                     out.flush()
                     kept += 1
@@ -410,8 +432,10 @@ def cmd_generate_corpus(args) -> None:
 def cmd_refilter(args) -> None:
     """Rebuild every document's rows from its log under the current prompt rules. No API call.
 
-    The app's verdicts are stored in the log and kept as they are; only the prompt-rule checks
-    (rnmath.app_check.prompt_rule_problems) are applied again to each final answer.
+    The app's verdicts are stored in the log and kept as they are (re-judge with the current tool
+    first if it moved); the prompt-rule checks (rnmath.app_check.prompt_rule_problems) and the
+    target choice (_target) are applied again. Logs from before math-interpret/7 have no
+    "speakable", so no first answer is kept for style alone from them.
     """
     before = after = 0
     changed = Counter()
@@ -425,16 +449,22 @@ def cmd_refilter(args) -> None:
         for entry in _load(log_path):
             if "error" in entry:
                 continue
-            attempts, final = entry["attempts"], entry["attempts"][-1]
+            attempts = entry["attempts"]
             rec = recs[entry["id"]]
-            rules = app_check.prompt_rule_problems(final["spoken"], rec)
-            if final["app_problems"] or rules:
+            old_rules = {i: a["rule_problems"] for i, a in enumerate(attempts)}
+            for a in attempts:
+                if a.get("finish_reason", "stop") == "stop":
+                    a["rule_problems"] = app_check.prompt_rule_problems(a["spoken"], rec)
+            k, problems = _target(attempts, rec)
+            if problems or k is None:
                 continue
             if not entry["kept"]:
-                changed["re-admitted: " + ", ".join(sorted({p.split(":")[0] for p in final["rule_problems"]}))] += 1
-            meta = {k: entry[k] for k in ("teacher", "teacher_model", "thinking", "guidance", "repaired",
-                                          "usage", "prompt_version")}
-            rows.append(_make_row(rec, doc_dir, out_path, attempts, meta))
+                changed["re-admitted: " + ", ".join(sorted({p.split(":")[0] for p in old_rules[k]}))] += 1
+            meta = {key: entry[key] for key in ("teacher", "teacher_model", "thinking", "guidance",
+                                                "usage", "prompt_version")}
+            meta |= {"repaired": k > 0, "spoken_attempt": k,
+                     "kept_for_style": bool(attempts[k]["app_problems"])}
+            rows.append(_make_row(rec, doc_dir, out_path, attempts[:k + 1], meta))
         out_path.write_text("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in rows), encoding="utf-8")
         after += len(rows)
     print(f"rows: {before} -> {after}; {dict(changed)}", file=sys.stderr)

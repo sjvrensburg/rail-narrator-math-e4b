@@ -27,7 +27,10 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 - **No hand-written training rows.** Targets come only from the teacher. A row is kept only if the
   app's own validator accepts it (`rail-narrator-interpret-export check`, via `rnmath.app_check`) and
   it passes `speech_check`'s prompt rules; the app's length rule replaces ours. A refused first answer
-  gets the app's one repair turn, as in the app (operator's decision, 2026-11-29). A repair that
+  gets the app's one repair turn, as in the app (operator's decision, 2026-11-29). The target is what
+  the app speaks: from `math-interpret/7` that includes a first answer refused for style alone
+  (`speakable`) when its repair is not accepted (`teacher._target`; operator's decision, 2026-12-01;
+  rail-narrator#109). A repair that
   passes "mostly reads notation" by dropping the passage's symbols is refused too
   (`rnmath.symbols`; operator's decision, 2026-11-30; rail-narrator#104).
 - **Licensed corpus only.** Training and eval documents come only from `config/corpus.jsonl`

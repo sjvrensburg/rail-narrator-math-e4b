@@ -313,3 +313,32 @@ passages instead of 22%. The fix removed most of the loss.
 Process note: two judge agents shared the session scratchpad and one overwrote the other's working
 file; all seven verdict files were checked against their batches (ids, order, answer keys,
 fields) and are intact. Give each judge its own scratch folder next time.
+
+## 2026-12-01: step 3, targets rebuilt under `/7`
+
+Re-judged logs seeded (`scripts/seed_teacher_logs.py`: same request id and still kept: 21,177 answers
+reused free), then `teacher.py generate-corpus data/out/corpus-v7` asked the rest: 9,673 passages (9,486
+new or changed + 175 refused under `/7`; 12 have no image and failed without a call). Thinking high,
+guidance c-scoped, off-peak, 8 workers. Kept 9,528 of 9,661 answered: first 9,208, repaired 295,
+first kept for style 22, repaired kept for style 3. Dropped 133: written symbols 64, mentions of image /
+text layer 27, repair drops the passage's symbols 22, glued letters 13, citation marker 11, no image 12,
+cut off 2, preamble 2. Cost $11.05 at peak = ~$5.5 off-peak; balance read $53.96 (was $59.38), so
+$5.42 charged. Remaining DeepSeek balance: $53.96.
+
+`teacher.py refilter` + `merge` -> `data/out/targets-train-v7.jsonl`: **30,705 targets** from 217 train
+documents (29,926 first answers, 779 repairs, 70 kept for style), by prompt version of the answer
+that made them: 16,984 `/6`, 9,528 `/7`, 4,193 `/5` (all judged by the `/7` tool). Repaired targets are
+2.5% of the set (was ~19%).
+
+**Hand check** of 30 rebuilt `/7` targets (10 dense first answers, 8 repairs, 6 kept for style, 6
+random). Readings follow the text layer and LaTeX; subscripts, inequalities and case formulas are
+right. Weaknesses: one repair invents content ("the two distance functions, psi and phi" for "psi and
+phi"), two repairs add small interpretations ("Borel sigma-algebra", "with every argument equal to
+i"), and a few guesses ("in situation b" for "(b):", "generalized inverse" for a superscript plus).
+So the repair rows remain the weakest part of the data (777 rows); first answers are clean.
+If round 5 pads more than round 2, cut them first.
+
+`scripts/make_round5_set.py` -> `data/out/targets-round5.jsonl`: **30,703 rows**: 13,077 with a thinking
+note (note made for exactly this answer; same id and target text), 16,849 plain (thinking off), 777
+repair exchanges. Left out: 2 repairs of an empty first answer. Repaired targets are used only as
+repair exchanges, never as first answers.

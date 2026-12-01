@@ -103,3 +103,27 @@ under concurrent load; the gate now warns on `<unused..>` output. Gate one serve
 
 Bug: `round3_v6.sh` waited with a bare `wait`, which also waited for its llama-servers; the chain
 hung after the gates (finished by hand). Fixed to wait for the gate PIDs only.
+
+## 2026-12-01: what the current extraction changes (eval papers re-exported)
+
+The main exports (29 Nov ~10:00) predate rail-narrator's fixes for #97 items 1-5 (29 Nov 17:33, 30 Nov),
+the subscript-sentence detection (29 Nov 13:42) and Core 0.95/0.96. Re-exporting the 30 eval papers with
+`f9cd624` (`scripts/compare_exports.py data/out/corpus data/out/corpus-eval-v6`):
+
+| | old | current |
+|---|---|---|
+| passages | 2,955 | 3,304 (+12%; sentences with maths 2,859 -> 3,208; displays 96 -> 96) |
+| text layer | | 2,158 identical, 771 changed (26%), 375 new, 26 gone |
+| odd characters (U+033A, U+FFFD, private use) | 1,624 | 779 |
+| formula-model disagreements | 42 | 32 |
+
+Not switched mid-experiment (results would not compare). For the final recipe: re-export all 250 papers
+with the current tool, regenerate teacher targets for the original 150 (~$10 off-peak), and baseline on
+the new eval export from the start. The extension's 100 papers already use the current tool.
+
+## 2026-12-01: thinking model 1 trained on HF Jobs
+
+A100 80 GB, Unsloth, batch 1: 10,894 rows in 6,766 s (1.61 samples/s, ~6x local), 31.1 GiB peak,
+train loss 0.392 (from 1.16 at step 10, as the notes were learned), ~$4.70. Started from round 2.
+Served with llama-server `--jinja`: the thinking returns in `reasoning_content`, never in the answer.
+First checks: ~100 more generated tokens per passage with thinking on (146-379 vs 51-237).

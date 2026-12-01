@@ -4,7 +4,8 @@ The gate (eval/gate.py) checks form only. This is the measure of the goal: answe
 trust (accuracy), that sound natural, without excess words. Judges are reviewer agents given
 eval/meaning_judge.md; this script prepares their blinded batches and aggregates their verdicts.
 
-    # answers: a gate report (final attempt), a teacher log (final spoken), or a student pass file
+    # answers: a gate report (final attempt), a teacher log (final spoken), or a student pass file;
+    # FILE@first takes a gate report's first answer instead
     .venv/bin/python eval/meaning_check.py prepare RUN_DIR \
         stock=data/out/gate/stock.jsonl r2=data/out/gate/tuned-r2.jsonl \
         deepseek=data/out/reference/deepseek-meaning300.log.jsonl
@@ -33,15 +34,16 @@ JUDGE = ROOT / "eval/meaning_judge.md"
 KEYS = "ABCD"
 
 
-def final_answers(path: Path) -> dict[str, str]:
-    """id -> the answer the app would speak: last attempt of a gate report or teacher log."""
+def final_answers(path: Path, attempt: int = -1) -> dict[str, str]:
+    """id -> the answer the app would speak: last attempt of a gate report or teacher log.
+    attempt=0 takes the first answer instead (before the app's repair turn)."""
     out = {}
     for ln in path.read_text(encoding="utf-8").splitlines():
         if not ln.strip():
             continue
         r = json.loads(ln)
         if "attempts" in r:
-            a = r["attempts"][-1]
+            a = r["attempts"][attempt]
             out[r["id"]] = a.get("spoken") or a.get("reply") or ""
         elif "reply" in r:
             out[r["id"]] = r.get("spoken") or r["reply"]
@@ -64,8 +66,12 @@ def cmd_prepare(args) -> None:
     systems = dict(s.split("=", 1) for s in args.systems)
     if not 2 <= len(systems) <= 4:
         sys.exit("give 2 to 4 systems as name=file")
-    ids = IDS.read_text().split()
-    ans = {name: final_answers(Path(f)) for name, f in systems.items()}
+    ids = (args.ids or IDS).read_text().split()
+    ans = {}
+    for name, f in systems.items():
+        # name=file@first: the first answer, before the repair turn
+        first = f.endswith("@first")
+        ans[name] = final_answers(Path(f.removesuffix("@first")), 0 if first else -1)
     missing = {n: sum(i not in a for i in ids) for n, a in ans.items()}
     if any(missing.values()):
         sys.exit(f"answers missing for some passages: {missing}")
@@ -76,6 +82,10 @@ def cmd_prepare(args) -> None:
     key = {}
     per = math.ceil(len(ids) / args.batches)
     template = JUDGE.read_text(encoding="utf-8")
+    if args.extra:
+        # extra instructions (e.g. a per-passage question) go before the output format
+        template = template.replace("\nWrite results to", "\n" + args.extra.read_text(encoding="utf-8")
+                                    .replace("{", "{{").replace("}", "}}") + "\nWrite results to", 1)
     for b in range(args.batches):
         batch = run / f"batch{b}.jsonl"
         with batch.open("w", encoding="utf-8") as o:
@@ -165,6 +175,8 @@ def main() -> None:
     p.add_argument("systems", nargs="+", help="name=answers-file, 2 to 4")
     p.add_argument("--batches", type=int, default=4)
     p.add_argument("--seed", type=int, default=7)
+    p.add_argument("--ids", type=Path, default=None, help="passage ids (default: eval/meaning300-ids.txt)")
+    p.add_argument("--extra", type=Path, default=None, help="extra judge instructions to insert")
     a = sub.add_parser("aggregate")
     a.add_argument("run_dir", type=Path)
     a.add_argument("--reference", default="deepseek", help="system the word-count ratio is against")

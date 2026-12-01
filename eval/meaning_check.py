@@ -12,7 +12,10 @@ eval/meaning_judge.md; this script prepares their blinded batches and aggregates
     # ... one judge agent per RUN_DIR/batch*.jsonl, prompt from RUN_DIR/judge-prompt-*.md ...
     .venv/bin/python eval/meaning_check.py aggregate RUN_DIR [--reference deepseek]
 
-The passage set is eval/meaning300-ids.txt (300 eval passages, seed 42), fixed so runs compare.
+The passage set is eval/meaning300-ids.txt (300 eval passages, seed 42), fixed so runs compare. From
+the math-interpret/7 re-export (data/out/corpus-v7) it is a new series, drawn by
+`meaning_check.py ids --root data/out/corpus-v7`; the old set is eval/meaning300-ids-v6.txt and
+belongs to data/out/corpus (pass --root to prepare).
 Verbosity is also measured mechanically: spoken words per passage relative to --reference.
 """
 
@@ -52,9 +55,9 @@ def final_answers(path: Path, attempt: int = -1) -> dict[str, str]:
     return out
 
 
-def passages(ids: set[str]) -> dict[str, dict]:
+def passages(ids: set[str], root: Path) -> dict[str, dict]:
     out = {}
-    for f in glob.glob(str(ROOT / "data/out/corpus/*/passages.jsonl")):
+    for f in glob.glob(str(root / "*/passages.jsonl")):
         for ln in Path(f).read_text(encoding="utf-8").splitlines():
             r = json.loads(ln)
             if r["id"] in ids:
@@ -77,7 +80,9 @@ def cmd_prepare(args) -> None:
     missing = {n: sum(i not in a for i in ids) for n, a in ans.items()}
     if any(missing.values()):
         sys.exit(f"answers missing for some passages: {missing}")
-    P = passages(set(ids))
+    P = passages(set(ids), args.root)
+    if len(P) != len(set(ids)):
+        sys.exit(f"{len(set(ids)) - len(P)} ids are not in {args.root}: wrong --root for this id set?")
     rng = random.Random(args.seed)
     run = args.run_dir
     run.mkdir(parents=True, exist_ok=True)
@@ -170,6 +175,15 @@ def cmd_aggregate(args) -> None:
         print(f"  {f.name}: " + ", ".join(f"{s} {c[s]}" for s in systems))
 
 
+def cmd_ids(args) -> None:
+    """Draw the fixed passage set: args.n eval passages of an export, seeded, in draw order."""
+    ids = sorted(r["id"] for f in args.root.glob("*/passages.jsonl")
+                 for r in map(json.loads, f.read_text(encoding="utf-8").splitlines()) if r["split"] == "eval")
+    pick = random.Random(args.seed).sample(ids, args.n)
+    args.out.write_text("\n".join(pick) + "\n", encoding="utf-8")
+    print(f"{args.n} of {len(ids)} eval passages in {args.root} -> {args.out}")
+
+
 def main() -> None:
     ap = argparse.ArgumentParser()
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -180,11 +194,18 @@ def main() -> None:
     p.add_argument("--seed", type=int, default=7)
     p.add_argument("--ids", type=Path, default=None, help="passage ids (default: eval/meaning300-ids.txt)")
     p.add_argument("--extra", type=Path, default=None, help="extra judge instructions to insert")
+    p.add_argument("--root", type=Path, default=ROOT / "data/out/corpus-v7",
+                   help="the export the ids come from (data/out/corpus for meaning300-ids-v6.txt)")
+    d = sub.add_parser("ids", help="draw the fixed passage set from an export")
+    d.add_argument("--root", type=Path, default=ROOT / "data/out/corpus-v7")
+    d.add_argument("--out", type=Path, default=IDS)
+    d.add_argument("--n", type=int, default=300)
+    d.add_argument("--seed", type=int, default=42)
     a = sub.add_parser("aggregate")
     a.add_argument("run_dir", type=Path)
     a.add_argument("--reference", default="deepseek", help="system the word-count ratio is against")
     args = ap.parse_args()
-    {"prepare": cmd_prepare, "aggregate": cmd_aggregate}[args.cmd](args)
+    {"prepare": cmd_prepare, "aggregate": cmd_aggregate, "ids": cmd_ids}[args.cmd](args)
 
 
 if __name__ == "__main__":

@@ -209,3 +209,37 @@ where v6 also refused.
 
 Symbol filter (`rnmath.symbols`): kept. Notation repairs fall to ~1% of passages but still happen,
 and the filter guards those.
+
+Target choice (operator's decision, 2026-12-01): the training target is what the app speaks, so a
+first answer refused for style alone and kept after a failed repair becomes a plain first-answer
+row (`teacher._target`). Prompt rules and the symbol filter still apply; a student's answer is never
+a target. `refilter` now re-applies the symbol filter too (before, it re-checked only the prompt
+rules, so it could have re-admitted a repair the filter had refused).
+
+## 2026-12-01: all 250 papers re-exported with the `/7` tool (plan step 1)
+
+`scripts/reexport_v7.sh`, pinned tool `215f4ea`, `config/corpus.jsonl` (220 train / 30 eval docs,
+which includes the 100 extension papers) -> `data/out/corpus-v7`. 13:45-17:22 with the llama services
+down (memory log `artifacts/memlog-reexport-v7.txt`: 117 GiB available throughout, tool <= 2 GiB).
+250 exported, 0 failed: 34,154 passages (1,341 equations, 11,212 lead-ins, 21,601 sentences),
+12,472 with a formula. `1411.2907` (replaced out on 2026-11-29, the tool failed on it) is no longer
+exported. Its partial old export had reached `targets-round3` and `targets-think1`.
+
+Old exports (`corpus` + `corpus-ext1`, manifest documents only) vs new (`data/out/compare/v7-*.txt`):
+
+| | eval old -> new | train old -> new |
+|---|---|---|
+| passages | 2,955 -> 3,304 | 30,009 -> 30,850 |
+| identical / changed / new / gone | 2,158 / 771 / 375 / 26 | 26,101 / 3,276 / 1,473 / 632 |
+| displays | 96 -> 96 | 1,245 -> 1,245 |
+| run-on (>1,500 chars) | 0 -> 0 | 17 -> 0 |
+| odd characters | 1,624 -> 779 | 18,513 -> 10,776 |
+| formula disagreements | 42 -> 32 | 329 -> 271 |
+
+The eval numbers equal the `f9cd624` re-export above, so the `/7` change touched no extraction. The
+train side changes less (the extension already used a recent tool).
+
+Meaning check: new series. `eval/meaning300-ids.txt` is now drawn from `corpus-v7`
+(`meaning_check.py ids`, 300 of 3,304, seed 42; 27 of 30 eval papers). Only 7 ids are shared with
+the old set, now `eval/meaning300-ids-v6.txt` (the same command on `data/out/corpus` reproduces it
+exactly, in order). `prepare --root` defaults to `corpus-v7`.

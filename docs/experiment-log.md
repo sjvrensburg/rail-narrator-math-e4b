@@ -243,3 +243,73 @@ Meaning check: new series. `eval/meaning300-ids.txt` is now drawn from `corpus-v
 (`meaning_check.py ids`, 300 of 3,304, seed 42; 27 of 30 eval papers). Only 7 ids are shared with
 the old set, now `eval/meaning300-ids-v6.txt` (the same command on `data/out/corpus` reproduces it
 exactly, in order). `prepare --root` defaults to `corpus-v7`.
+
+## 2026-12-01: step 2, re-judge and re-baseline under `/7` (plan step 2)
+
+**Stored teacher answers re-judged** (`scripts/rejudge.py --teacher-logs`, against the passages each
+answer was made for; logs in `data/out/teacher-v7judge`, `data/out/teacher-ext1-v7judge`). Where the
+first answer now passes, the stored repair is dropped (the app would not have asked for it).
+
+| | original (12,891) | extension (17,106) |
+|---|---|---|
+| first answers refused | 3,100 -> 376 | 4,009 -> 481 |
+| targets kept | 12,087 -> 12,738 | 15,592 -> 16,984 |
+| repaired target -> first answer | 2,119 | 2,227 |
+| targets that are repairs | 2,407 -> 285 | 2,559 -> 400 |
+| first answer kept for style alone | 12 | 43 |
+| kept -> refused | 59 | 13 |
+
+Kept -> refused: 56 repairs on the original papers drop the passage's symbols (those papers predate
+the symbol filter, and `refilter` never applied it); 16 first answers now pass the app but fail
+our prompt rules (written symbols, citation markers, image mentions), where the repair used to fix them.
+
+**Gates on the `/7` eval export** (3,304 passages, `scripts/baseline_v7.sh`, one server at a time,
+services down 17:36-19:56; `data/out/gate/v7-*.jsonl`):
+
+| | stock | round 2 |
+|---|---|---|
+| first answer passes | 89.3% | 97.9% |
+| accepted after repair | 97.2% | 99.6% |
+| the app would speak | 97.7% | 99.8% |
+| kept for style alone / rule readings | 16 / 61 | 8 / 1 |
+| repair turns | 340 | 65 |
+
+Stock's main failure is glued letters (300 first answers). Under `/7` the gate no longer separates
+the models (stock clears 90% easily); the meaning check decides.
+
+**DeepSeek reference on the new meaning-300** (`data/out/reference/deepseek-meaning300-v7*`, same
+settings as before: thinking high, guidance c-scoped, the app's repair turn): 298 of 300 kept (291 first, 6
+repaired, 1 kept for style; dropped: 1 written symbols, 1 repair dropping symbols). $0.163
+off-peak plus a $0.0006 probe (approved). Balance read afterwards: $59.53 (billing may lag).
+
+**Meaning baseline, new series** (`data/out/meaning/v7-baseline`, 300 passages, 4 blind Claude
+judges, one per batch of 75; answers are what the app speaks):
+
+| | correct | minor | wrong | omits | pads | natural |
+|---|---|---|---|---|---|---|
+| stock | 30% | 48% | 22% | 26% | 20% | 2.10 |
+| round 2 | 59% | 32% | **9%** | 11% | 9% | 2.49 |
+| DeepSeek | 80% | 18% | **2%** | 4% | 3% | 2.46 |
+
+Paired wrong: stock vs r2 59 vs 19, stock vs DeepSeek 66 vs 6, r2 vs DeepSeek 23 vs 3 (all p < 0.001).
+Wrong counts are consistent across the four judges (r2 5-8, DeepSeek 0-3 per batch). Not comparable
+to the old series (different passages and validator): there r2 was ~13% wrong, DeepSeek ~5%. One judge
+noted that two papers' text layers print ">=" as ">", and scored "at least" there as minor.
+
+**Refused-first check under `/7`** (plan 2.4; `data/out/meaning/v7-refused-first`, 3 blind judges):
+all 65 eval passages where round 2's first answer is still refused (664 under `/6`), r2's first answer vs
+what the app speaks (56 repairs, 8 kept first answers, 1 rule reading). DeepSeek not included
+(would need new answers).
+
+| | correct | minor | wrong | omits | pads | natural |
+|---|---|---|---|---|---|---|
+| r2 first (refused) | 66% | 18% | 15% | 6% | 2% | 2.06 |
+| what the app speaks | 43% | 38% | 18% | 38% | 11% | 2.46 |
+
+Paired wrong 0 vs 2 (p = 0.5). Judges call the passages 32 "names", 26 "mixed", 7 "plain". Where
+a repair still happens it still drops content (omissions 6% -> 38%), but it now touches 2% of
+passages instead of 22%. The fix removed most of the loss.
+
+Process note: two judge agents shared the session scratchpad and one overwrote the other's working
+file; all seven verdict files were checked against their batches (ids, order, answer keys,
+fields) and are intact. Give each judge its own scratch folder next time.

@@ -342,3 +342,27 @@ If round 5 pads more than round 2, cut them first.
 note (note made for exactly this answer; same id and target text), 16,849 plain (thinking off), 777
 repair exchanges. Left out: 2 repairs of an empty first answer. Repaired targets are used only as
 repair exchanges, never as first answers.
+
+## 2026-12-01: step 4, batched path smoke test and round 5 launched
+
+Smoke job (`rnmath-round5-smoke`, A100 80 GB, from the base, 400 sampled rows, 12 steps of 16 rows):
+batch 1 x accumulation 16 vs batch 4 x 4, same rows in the same order.
+
+| | batch 1 x 16 | batch 4 x 4 |
+|---|---|---|
+| mean train loss (12 steps) | 0.976 | 1.010 |
+| per-step loss difference | mean -0.034, sd 0.065 (worst -0.186 at step 3) | |
+| held-out loss (298 DeepSeek answers on eval docs) | 0.4069 | 0.4011 |
+| seconds per step | 12.65 | 10.54 (17% faster) |
+| peak memory (allocated / reserved) | 47.0 / 58.0 GiB | 70.5 / 71.1 GiB |
+
+The batched path matches batch 1 within noise. Batch 4 left only ~9 GiB of the 80 GiB free and the
+sample's longest row (3,000 tokens) is close to the cap (3,072), so round 5 runs **batch 2 x 8**
+(16 rows per step, between the two tested configurations) with `expandable_segments`, for headroom
+in an unattended run.
+
+**Round 5 launched** (job `rnmath-round5`, a100-large, ~$2.50/h): from the base, 30,703 rows, 1 epoch
+(~1,919 steps), lr 1e-4 cosine, LoRA r16/a32 on the text decoder (attention + MLP), thinking on for the
+13,077 noted rows and off for the rest, 777 repair exchanges, held-out loss on the 298 DeepSeek answers.
+Adapter pushed to the private repo `stefanj0/rnmath-round5-adapter`. Expected ~6 h, ~$15.
+Bundle: private dataset `stefanj0/rnmath-round5-bundle` (rows, referenced images, code, configs).

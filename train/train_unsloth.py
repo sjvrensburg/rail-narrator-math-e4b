@@ -71,7 +71,10 @@ def main() -> None:
     trainable = [(n, p.numel()) for n, p in model.named_parameters() if p.requires_grad]
     total = sum(k for _, k in trainable)
     pattern = re.compile(lc["target_modules_regex"])
-    stray = [n for n, _ in trainable if not pattern.search(n)]
+    # A MoE base may also train its fused expert tensors (Unsloth does when MLP modules are on): a
+    # config says so with [lora] extra_allowed_regex. Anything else outside the regex is refused.
+    extra = re.compile(lc["extra_allowed_regex"]) if lc.get("extra_allowed_regex") else None
+    stray = [n for n, _ in trainable if not pattern.search(n) and not (extra and extra.search(n))]
     print(f"trainable {total:,} params in {len(trainable)} tensors")
     if stray:
         sys.exit(f"LoRA outside the target regex (e.g. {stray[:3]}): refusing")

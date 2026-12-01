@@ -15,6 +15,7 @@ attn_implementation = "sdpa"
 
 [lora]
 expected_trainable = 0   # 26B: not known yet; the smoke run prints it
+extra_allowed_regex = 'model\.language_model\.layers\.\d+\.experts\.'   # 26B: Unsloth also puts LoRA on the fused experts (smoke 2: 494M trainable)
 r = 16
 alpha = 32
 dropout = 0.0

@@ -395,3 +395,22 @@ numbers differ from the 3-system run above (round 2 14% wrong here, 9% there): j
 print ">=" as ">" (7920235f3f, 3093adee8c), scored leniently as before.
 
 Cost to ship: Q8 is 27 GB, Q4 ~15-16 GB (E4B Q4 ~5 GB). A product decision for the operator.
+
+## 2026-12-02: Gemma-4-26B-A4B fine-tune: smoke passed, full run waiting for the operator
+
+Three smoke jobs (H200, 6 steps, 200 rows, no push): (1) failed on the chat-template prefix check: the
+26B repo's template (2026-07) ends a thinking-off generation prompt with an empty thought channel
+(`<|channel>thought\n<channel|>`) that it omits when rendering the assistant turn; `train_vlm.encode`
+now builds the text as prompt + reply in that case (E4B's template is unaffected; both encode 160 real
+rows correctly: loss region = reply + end of turn). (2) loaded; Unsloth put LoRA on attention + dense MLP +
+the fused experts (494,376,960 trainable params in 530 tensors, ~14x E4B), which the E4B-specific guard
+refused. (3) `[lora] extra_allowed_regex` allows experts explicitly (vision still refused; `expected_trainable`
+is config-driven): trains, loss 1.56 -> ~0.9-1.1 over 6 steps, **72.6 GiB peak** (batch 1), step 1 = 77 s
+(warm-up), then ~9.4 s per 16 rows, the same speed as E4B on the A100.
+
+Full run, not launched: `config/train-26b.toml` = round 5's rows, lr 1e-4 cosine, 1 epoch, batch 1 x 16,
+LoRA r16/a32 on attention + dense MLP + experts, H200 (~$5/h): est. 1,905 steps x 9.4 s = 5 h + ~1 h
+setup/eval/upload = ~$30-35, adapter to private repo `stefanj0/rnmath-26b-adapter`. The launch was
+refused by the harness's permission check (a spend of this size), so it waits for the operator.
+Command: see the "26B" entry in the experiment log's note below. Merging fused-expert LoRA and GGUF
+conversion are untested.

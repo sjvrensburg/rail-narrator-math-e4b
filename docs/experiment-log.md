@@ -84,3 +84,22 @@ re-run costs mainly GPU time plus ~$1-2 of DeepSeek per on-policy repair round. 
 variant-agnostic, move into one model profile: base id + revision, LoRA target regex and the expected
 trainable-parameter guard (`train_unsloth.py`), mmproj path and GGUF name (`serve_e4b.sh`,
 `merge_and_gguf.sh`), and `max_seq_length`.
+
+## 2026-12-01: round 3 and the v6 baselines
+
+v6 gate (all 2,955 eval passages; after repair): stock 85.8% (first 76.3%), **round 2 90.5% PASS**
+(first 77.4%), round 3 89.3% (first 76.1%). Repairs that pass: stock 41%, r2 58%, r3 58%.
+Meaning (300, three-way with DeepSeek): r2 13% wrong, r3 14%, DeepSeek 5%; r2 vs r3 15 vs 17
+(p = 0.86); naturalness 2.58 / 2.54 / 2.59; length equal (42 words median).
+
+**Negative result:** the on-policy repair round (round 3: the student's own refused answers repaired
+by the teacher under v6, with the symbol filter) changed neither form nor meaning measurably.
+
+**Serving fault:** round 3's gate had 27 first answers (0.9%) that were runs of `<unused32>`; none in
+any other model or run. Not in the data or the weights (bf16 transformers and the BF16 GGUF answer
+all 27 cleanly), and the Q8_0 GGUF answers them cleanly when served alone (sequential and 4-way).
+They appeared only with three llama-servers (Vulkan) sharing the GPU. Treated as a llama.cpp fault
+under concurrent load; the gate now warns on `<unused..>` output. Gate one server at a time.
+
+Bug: `round3_v6.sh` waited with a bare `wait`, which also waited for its llama-servers; the chain
+hung after the gates (finished by hand). Fixed to wait for the gate PIDs only.

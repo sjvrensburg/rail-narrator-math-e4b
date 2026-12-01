@@ -166,6 +166,11 @@ def main() -> None:
         thought = [len(r["attempts"][0].get("reasoning", "").split()) for r in rows if "attempts" in r]
         print(f"  first-answer tokens generated: median {toks[len(toks) // 2]}, p90 {toks[9 * len(toks) // 10]}, "
               f"max {toks[-1]}; thinking words median {sorted(thought)[len(thought) // 2]}")
+    # A server fault (seen with three llama-servers sharing the GPU, 2026-12-01) can turn answers
+    # into runs of <unusedNN> tokens: report it, so it is never mistaken for model quality.
+    degenerate = sum(any("<unused" in a["reply"] for a in r["attempts"]) for r in rows if "attempts" in r)
+    if degenerate:
+        print(f"  WARNING: {degenerate} answers contain <unused..> tokens (server fault? re-run alone)")
     print("PASS" if final_rate >= gate["min_pass_rate"] else "FAIL")
     if args.report:
         args.report.parent.mkdir(parents=True, exist_ok=True)

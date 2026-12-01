@@ -165,6 +165,39 @@ def collate_one(features: list[dict]) -> dict:
     return dict(features[0])
 
 
+# Per-token tensors padded on the right with these values; image tensors are stacked instead.
+_PAD = {"input_ids": None, "attention_mask": 0, "mm_token_type_ids": 0, "labels": -100}
+_STACK = ("pixel_values", "image_position_ids")
+
+
+def make_collate(pad_token_id: int):
+    """A collator for batches of encoded rows (batch size > 1).
+
+    Text tensors are right-padded to the longest row (labels with -100, so padding carries no
+    loss; attention 0, so it is never attended). Each image is a fixed block of patches, so the
+    batch's images are stacked in row order: the model fills its image tokens in that order.
+    """
+    import torch
+    import torch.nn.functional as F
+
+    def collate(features: list[dict]) -> dict:
+        if len(features) == 1:
+            return dict(features[0])
+        n = max(f["input_ids"].shape[1] for f in features)
+        out = {}
+        for k, fill in _PAD.items():
+            v = pad_token_id if fill is None else fill
+            out[k] = torch.cat([F.pad(f[k], (0, n - f[k].shape[1]), value=v) for f in features])
+        for k in _STACK:
+            out[k] = torch.cat([f[k] for f in features])
+        unknown = set(features[0]) - set(_PAD) - set(_STACK)
+        if unknown:
+            raise RuntimeError(f"collate does not know how to batch {sorted(unknown)}")
+        return out
+
+    return collate
+
+
 def training_args(cfg: dict, has_eval: bool, gradient_checkpointing: bool):
     from transformers import TrainingArguments
 
@@ -173,7 +206,7 @@ def training_args(cfg: dict, has_eval: bool, gradient_checkpointing: bool):
         output_dir=str(ROOT / t["output_dir"]),
         num_train_epochs=t["num_train_epochs"],
         max_steps=t.get("max_steps", -1),  # a smoke config sets a handful; -1 trains by epochs
-        per_device_train_batch_size=1,
+        per_device_train_batch_size=t.get("per_device_train_batch_size", 1),
         gradient_accumulation_steps=t["gradient_accumulation_steps"],
         learning_rate=t["learning_rate"], lr_scheduler_type=t["lr_scheduler_type"],
         # transformers 5.x removed warmup_ratio; a float in [0, 1) as warmup_steps is a ratio.

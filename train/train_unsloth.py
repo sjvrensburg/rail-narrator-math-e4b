@@ -97,7 +97,7 @@ def main() -> None:
                       train_dataset=train_vlm.row_dataset(processor, train_rows, max_len),
                       eval_dataset=(train_vlm.row_dataset(processor, eval_rows, max_len)
                                     if eval_rows else None),
-                      data_collator=train_vlm.collate_one)
+                      data_collator=train_vlm.make_collate(processor.tokenizer.pad_token_id))
     resume = any((ROOT / t["output_dir"]).glob("checkpoint-*"))
     trainer.train(resume_from_checkpoint=resume)
     print(f"peak memory allocated {torch.cuda.max_memory_allocated() / 2**30:.1f} GiB, "

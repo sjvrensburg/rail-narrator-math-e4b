@@ -79,7 +79,15 @@ def encode(processor, record: dict, data_dir: Path, max_len: int) -> dict | None
     full_text = processor.apply_chat_template(conversation(record, images, True), tokenize=False,
                                               enable_thinking=think)
     if not full_text.startswith(prompt_text):
-        raise RuntimeError(f"{record['id']}: the chat template does not render the prompt as a prefix")
+        # Gemma-4-26B-A4B's template (2026-07) ends the generation prompt of a thinking-off turn with
+        # an empty thought channel, which it leaves out when it renders the assistant turn itself.
+        # The server renders the prompt with it, so the reply is trained after it (E4B's template
+        # does not do this and never gets here).
+        stub = "<|channel>thought\n<channel|>"
+        head = prompt_text.removesuffix(stub)
+        if not (prompt_text.endswith(stub) and full_text.startswith(head)):
+            raise RuntimeError(f"{record['id']}: the chat template does not render the prompt as a prefix")
+        full_text = prompt_text + full_text[len(head):]
 
     p = processor(text=prompt_text, images=images, return_tensors="pt")
     f = processor(text=full_text, images=images, return_tensors="pt")

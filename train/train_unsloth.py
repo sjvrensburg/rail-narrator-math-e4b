@@ -30,7 +30,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import train_vlm  # noqa: E402
 
-EXPECTED_TRAINABLE = 34_881_536  # train_vlm.py's peft run on the same regex (2026-11-29 smoke)
+# train_vlm.py's peft run on the same regex for Gemma-4-E4B (2026-11-29 smoke). Another base sets
+# [lora] expected_trainable in its config (0: do not check, the run prints the count).
+EXPECTED_TRAINABLE = 34_881_536
 
 
 def main() -> None:
@@ -73,8 +75,9 @@ def main() -> None:
     print(f"trainable {total:,} params in {len(trainable)} tensors")
     if stray:
         sys.exit(f"LoRA outside the target regex (e.g. {stray[:3]}): refusing")
-    if total != EXPECTED_TRAINABLE:
-        sys.exit(f"trainable {total:,} != {EXPECTED_TRAINABLE:,} from the peft run: refusing")
+    expected = lc.get("expected_trainable", EXPECTED_TRAINABLE)
+    if expected and total != expected:
+        sys.exit(f"trainable {total:,} != {expected:,} from the peft run: refusing")
 
     init = cfg["model"].get("init_adapter")
     if init:

@@ -164,3 +164,17 @@ symbol names and clauses (omissions 0-1% -> 36-45%) or by paraphrasing loosely (
 small gain in naturalness. The symbol filter catches dropped names only, not dropped terms. Repaired
 teacher answers (about 19% of targets) and the repair exchanges were trained on, so this also shaped
 the student. Caveats: one judge per passage, refused passages only, Claude judges.
+
+Filed as rail-narrator#109 (2026-12-01). Work paused on the operator's instruction; plan in
+`docs/plan-after-109.md`.
+
+## 2026-12-01: thinking model 1 gates (stopped early)
+
+Stopped at the operator's request; partial results only (gate after repair; round 2 at the same
+point in brackets): thinking off 2,400/2,955: first 71.8%, after repair 88.1% (r2 ~89.5%); thinking
+on 1,000/2,955: first 66.1%, after repair 74.8% (r2 86.8%). Thinking on repairs poorly because
+think1 had no repair rows with thinking notes (7,500 noted first answers, 2,000 plain, 1,500 repair
+exchanges without notes). Diagnostic, 40 passages, thinking on: no cut-offs, no thinking leaked into
+answers, median 31 words of thinking, ~100 tokens per answer. Given #109, the gate's repair gain is
+partly a loss of meaning, so thinking on/off must be judged by the meaning check, not the gate.
+`eval/gate.py --no-think-repair` (thinking off for the repair turn only) is ready but not run.

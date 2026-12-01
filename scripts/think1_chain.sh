@@ -40,9 +40,11 @@ say "$(grep SPLIT-CHECK "$L" | tail -1 | cut -c1-200)"
 grep -q "SPLIT-CHECK ok" "$L" || { say "thinking not split from the answer: not gating (fix llama-server --reasoning-format)"; exit 1; }
 PYTHONUNBUFFERED=1 .venv/bin/python eval/gate.py --root data/out/corpus --split eval --endpoint http://127.0.0.1:8306/v1 \
   --model think1-on --think --max-tokens 900 --workers 4 --report data/out/gate/v6-think1-on.jsonl > data/out/gate/v6-think1-on.log 2>&1 &
+g1=$!
 PYTHONUNBUFFERED=1 .venv/bin/python eval/gate.py --root data/out/corpus --split eval --endpoint http://127.0.0.1:8306/v1 \
   --model think1-off --workers 4 --report data/out/gate/v6-think1-off.jsonl > data/out/gate/v6-think1-off.log 2>&1 &
-wait
+g2=$!
+wait "$g1" "$g2"  # not a bare wait: that would also wait for the server started above
 pid=$(port_pid 8306); [ -n "$pid" ] && kill "$pid"
 bash ~/Projects/caveowl/restore_servers.sh >> "$L" 2>&1
 say "gate exit 0: on $(grep -E 'would speak' data/out/gate/v6-think1-on.log | tr -s ' ') | off $(grep -E 'would speak' data/out/gate/v6-think1-off.log | tr -s ' ') | services restored"

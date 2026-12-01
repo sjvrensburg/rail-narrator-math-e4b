@@ -36,11 +36,14 @@ declare -A PORT=([r3]=8305 [r2]=8303 [stock]=8301)
 for k in r3 r2 stock; do setsid nohup scripts/serve_e4b.sh "${MODEL[$k]}" "${PORT[$k]}" > "artifacts/serve-v6-$k.log" 2>&1 & done
 for k in r3 r2 stock; do until curl -sf "http://127.0.0.1:${PORT[$k]}/health" >/dev/null; do sleep 2; done; done
 say "r3, r2, stock served; gating all three with the v6 validator"
+gates=()
 for k in r3 r2 stock; do
   PYTHONUNBUFFERED=1 .venv/bin/python eval/gate.py --root data/out/corpus --split eval --endpoint "http://127.0.0.1:${PORT[$k]}/v1" \
     --model "v6-$k" --workers 4 --report "data/out/gate/v6-$k.jsonl" > "data/out/gate/v6-$k.log" 2>&1 &
+  gates+=($!)
 done
-wait
+# Wait for the gates only: a bare `wait` also waits for the servers started above, which never exit.
+wait "${gates[@]}"
 for k in r3 r2 stock; do pid=$(port_pid "${PORT[$k]}"); [ -n "$pid" ] && kill "$pid"; done
 bash ~/Projects/caveowl/restore_servers.sh >> "$L" 2>&1
 say "gate exit 0 (gate servers stopped, resident services restored): $(for k in r3 r2 stock; do echo -n "$k $(grep -E 'would speak' data/out/gate/v6-$k.log | tr -s ' '); "; done)"

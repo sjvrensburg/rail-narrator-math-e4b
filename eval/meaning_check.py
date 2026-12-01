@@ -131,7 +131,8 @@ def cmd_aggregate(args) -> None:
         for letter, name in k.items():
             by[name].append((v["id"], v["answers"][letter]))
         best["tie" if v["best"] == "tie" else k[v["best"]]] += 1
-    words = {s: final_answers(Path(f)) for s, f in K["systems"].items()}
+    words = {s: final_answers(Path(f.removesuffix("@first")), 0 if f.endswith("@first") else -1)
+             for s, f in K["systems"].items()}
     ref = args.reference if args.reference in systems else None
     n = len(key)
     print(f"{n} passages; judges' best on meaning: {dict(best)}")

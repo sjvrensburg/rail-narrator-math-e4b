@@ -127,3 +127,40 @@ A100 80 GB, Unsloth, batch 1: 10,894 rows in 6,766 s (1.61 samples/s, ~6x local)
 train loss 0.392 (from 1.16 at step 10, as the notes were learned), ~$4.70. Started from round 2.
 Served with llama-server `--jinja`: the thinking returns in `reasoning_content`, never in the answer.
 First checks: ~100 more generated tokens per passage with thinking on (146-379 vs 51-237).
+
+## 2026-12-01: what the "mostly reads notation" repair does to meaning
+
+The app refuses an answer whose spoken notation exceeds 35% of its words (`MathInterpreter.cs`
+`MaxNotationShare`); the prompt itself says a faithful reading of notation beats a confident wrong
+meaning. Round 2's first answers on the 2,955 eval passages, by the passage's symbol density
+(share of text-layer tokens that are symbols):
+
+| density | passages | first refused (notation) | still refused after repair |
+|---|---|---|---|
+| 0-10% | 283 | 1.4% | 0.4% |
+| 10-20% | 501 | 6.0% | 1.4% |
+| 20-35% | 851 | 17.0% | 5.8% |
+| 35-50% | 680 | 31.2% | 12.2% |
+| 50%+ | 640 | 35.3% | 18.0% |
+
+On the meaning-300 set DeepSeek's first answer is refused on 87 passages, round 2's on 73 (61 shared).
+Stock is refused less (346 vs 617 of 2,955) because it paraphrases, and is wrong more often.
+
+Blind check (`data/out/meaning/refused-first`, 3 Claude judges) of the 73 passages where round 2's
+first answer was refused, four answers each: r2 first, r2 after repair, DeepSeek first, DeepSeek
+after repair (DeepSeek's first = final on the 12 it was not refused). Judges call 56 passages "names"
+(the notation is the content), 17 "mixed", **0 "plain"**.
+
+| answer | correct | minor | wrong | omits | pads | natural |
+|---|---|---|---|---|---|---|
+| r2 first (refused) | 58% | 21% | 22% | 1% | 3% | 2.03 |
+| r2 after repair | 27% | 40% | 33% | 36% | 23% | 2.19 |
+| DeepSeek first | 90% | 10% | **0%** | 0% | 1% | 1.96 |
+| DeepSeek after repair | 44% | 47% | 10% | 45% | 18% | 2.40 |
+
+Paired wrong: r2 first vs repaired 1 vs 9 (p = 0.021); DeepSeek first vs repaired 0 vs 7 (p = 0.016).
+**On these passages the repair turn makes answers worse:** it buys the rule's pass by dropping terms,
+symbol names and clauses (omissions 0-1% -> 36-45%) or by paraphrasing loosely (padding up), for a
+small gain in naturalness. The symbol filter catches dropped names only, not dropped terms. Repaired
+teacher answers (about 19% of targets) and the repair exchanges were trained on, so this also shaped
+the student. Caveats: one judge per passage, refused passages only, Claude judges.

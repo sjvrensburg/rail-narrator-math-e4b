@@ -1,0 +1,76 @@
+# Experiment log
+
+Chronological record of what was run, what it cost and what it showed, kept so the project can be
+distilled into one reproducible recipe and a write-up. Numbers are from the runs themselves (logs
+under `data/out/` and `artifacts/`, gitignored). Times are SAST.
+
+## Fixed points
+
+- **Task contract:** rail-narrator's interpret prompt (`MathInterpreter.cs`), `math-interpret/5`
+  until 2026-11-30 20:10, then `/6` (rail-narrator#104). Validator pinned in `artifacts/app-tool/`
+  (rail-narrator `0fcf758`).
+- **Base:** `google/gemma-4-E4B-it` @ `ee0ef6023621cff504d758262d4e04895a5af4a2`. LoRA r16/α32 on the
+  text decoder only (q/k/v/o, gate/up/down; 34,881,536 trainable params). Stock mmproj stays valid.
+- **Teacher:** DeepSeek-V4.1-Flash (`deepseek-flash`), thinking `high`, teacher-only guidance
+  `config/teacher-guidance/c-scoped.md`, the app's one repair turn, kept only if the app's validator
+  and the prompt rules (`speech_check`, and from 2026-11-30 the symbol filter) accept the answer.
+- **Corpus:** arXiv, pre-2023 text, CC0/CC BY/CC BY-SA (`config/corpus.jsonl`). 150 docs (120 train /
+  30 eval), split by document; +100 train docs on 2026-11-30 (`config/corpus-ext1.jsonl`), eval unchanged.
+- **Eval:** `eval/gate.py` (app validator + repair turn: form only) and the blind meaning check
+  `eval/meaning_check.py` (accuracy / naturalness / verbosity on the fixed 300 eval passages in
+  `eval/meaning300-ids.txt`, Claude judges, answers shuffled).
+
+## Hardware and speed
+
+- Local: GMKtec EVO-X3, AMD Strix Halo (gfx1151), 128 GB unified memory, ROCm torch 2.11.
+  Plain peft bf16 LoRA 0.129 samples/s (72.9 GiB GTT); Unsloth 0.197 (20.7 GiB); Unsloth without
+  gradient checkpointing **0.274 samples/s** (45.7 GiB), losses identical to bf16 noise.
+- HF Jobs A100 80 GB ($2.50/h): Unsloth, batch 1, ~10 s per 16-row step (~1.6 samples/s, ~6x local),
+  30.4 GiB peak. Batching collator (2026-12-01) validated for batch > 1 (not yet used).
+- A hard freeze at 21:04 on 2026-11-30 (no kernel log) with the resident llama services (~48 GB GTT)
+  up alongside a student pass and an export; since then the services stay down during heavy runs and
+  `scripts/memlog.sh` logs memory every 30 s.
+
+## Data
+
+| Set | Passages answered | Kept | Notes |
+|---|---|---|---|
+| Original 117 train docs (v5) | 12,891 | 12,138 (94%) | $9.01; 2,412 kept after repair |
+| Extension 100 docs (v6 tool) | 17,106 | 15,592 (91%) | ~$12 off-peak; denser papers |
+| Caveman thinking notes | 7,649 + 10,310 | — | $1.38 + ~$3; median 32 words / ~45 tokens |
+
+Finding: **25% (615/2,412) of DeepSeek's accepted repairs passed "mostly reads notation" by dropping
+the passage's symbols** (e.g. "d sub alpha … bisectors" → "the three lengths are those of the
+bisectors"). Filed rail-narrator#104; fixed upstream in prompt `/6` (a name counts once; the repair
+request asks to keep names). Our symbol filter (`rnmath.symbols`) refuses such repairs as targets.
+
+## Models and results
+
+Gate = after the app's repair turn, all 2,955 eval passages. Meaning = blind check, % wrong.
+
+| Model | Training | Gate v5 | Gate v6 | Wrong (meaning) | Natural | Notes |
+|---|---|---|---|---|---|---|
+| Stock E4B | — | 84.7% | (pending) | 23–28% | 2.11 | too long on 17% |
+| Round 1 | 12k rows, 1 ep, lr 2e-4 | 74.9% | — | — | — | repair turn broken: 677/770 repairs repeated the first answer |
+| Round 2 | +2,412 repair exchanges + replay, lr 1e-4 | 89.8% | (pending) | 12–15% | 2.55 | repairs pass 58% (stock 39%, r1 5%) |
+| Round 2 Q4_K_M | imatrix on train convs | 88.6% | — | ~15% | — | 5.30 GB vs 7.97 GB |
+| Round 3 | on-policy repairs (v6) + filtered teacher repairs + replay | — | (pending) | (pending) | | 6,330 rows |
+| DeepSeek (teacher) | — | ~89% (300) | — | **4–5%** | 2.60 | reference |
+| Think 1 | 7.5k noted + 2k plain + 1.5k repair, from round 2 | — | (pending) | (pending) | | HF A100 |
+
+## Decisions and why
+
+- Unsloth over plain peft locally (2.1x); gradient checkpointing off (memory allowed it).
+- Repair-exchange training (round 2): the student never saw a repair request in round 1.
+- Symbol filter on repairs and replay (operator, 2026-11-30): the validator rewarded dropping names.
+- Goal set by the operator: **accuracy and naturalness without excessive verbosity**; the gate is a
+  secondary check (form only). Meaning check made standard.
+- Thinking: the student learns 15–60-word caveman notes condensed from DeepSeek's traces (teacher
+  summary, refused if it mentions guidance/rules or restates the answer), ~1–3 s latency on a laptop
+  (estimate). One model, two modes, so thinking on/off is measured on the same weights.
+- Training moved to HF Jobs (operator, 2026-12-01).
+
+## Costs (to date)
+
+DeepSeek ≈ $30 (all teacher work, notes, references, repairs). HF Jobs: think1 ≈ $5 + smoke tests.
+DeepSeek budget is final at $59.54 (2026-12-01).

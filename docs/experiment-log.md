@@ -7,9 +7,11 @@ under `data/out/` and `artifacts/`, gitignored). Times are SAST.
 ## Fixed points
 
 - **Task contract:** rail-narrator's interpret prompt (`MathInterpreter.cs`), `math-interpret/5`
-  until 2026-11-30 20:10, then `/6` (rail-narrator#104). Validator pinned in `artifacts/app-tool/`
-  (rail-narrator `0fcf758`, rebuilt at `f9cd624` on 2026-12-01: docs-only changes, identical prompt;
-  the shared `~/.local/opt` install was rebuilt from the same commit).
+  until 2026-11-30 20:10, then `/6` (rail-narrator#104), then `/7` from 2026-12-01 (rail-narrator#109,
+  validator and fallback only; prompt and repair text unchanged). Validator pinned in
+  `artifacts/app-tool/` (rail-narrator `0fcf758`, rebuilt at `f9cd624` on 2026-12-01, then at
+  `215f4ea` (v0.1.13) for `/7`; the shared `~/.local/opt` install follows the same commit, the
+  previous builds kept as `.prev`).
 - **Base:** `google/gemma-4-E4B-it` @ `ee0ef6023621cff504d758262d4e04895a5af4a2`. LoRA r16/α32 on the
   text decoder only (q/k/v/o, gate/up/down; 34,881,536 trainable params). Stock mmproj stays valid.
 - **Teacher:** DeepSeek-V4.1-Flash (`deepseek-flash`), thinking `high`, teacher-only guidance
@@ -178,3 +180,32 @@ exchanges without notes). Diagnostic, 40 passages, thinking on: no cut-offs, no 
 answers, median 31 words of thinking, ~100 tokens per answer. Given #109, the gate's repair gain is
 partly a loss of meaning, so thinking on/off must be judged by the meaning check, not the gate.
 `eval/gate.py --no-think-repair` (thinking off for the repair turn only) is ready but not run.
+
+## 2026-12-01: rail-narrator#109 fixed (`math-interpret/7`); contract ported
+
+rail-narrator PR #110 (`311fdff`, released as v0.1.13 at `215f4ea`). The prompt text and the repair
+request are unchanged; only `VERSION` moved. What changed:
+
+- **Notation share allowed follows the passage:** `max(0.35, passage share + 0.10)`, capped at 0.70.
+  The passage share is the share of text-layer tokens that are not plain words or numbers
+  (`PassageNotationShare`; glued symbols such as "rij" count as symbols).
+- **Length cap takes in the formula LaTeX:** `max(500, 3 x text layer, 2.5 x formula LaTeX)`. `check`
+  now reads `formulas` from the row (or `--passages`), so `rnmath.app_check` sends them.
+- **First answer kept:** a verdict has `speakable` (refused for style alone: too much notation, or up
+  to twice too long). When no answer is accepted, the app speaks the first speakable attempt (either
+  turn) with a warning instead of the rule reading. An accepted repair is still preferred.
+
+Ported: `prompt.VERSION`, `app_check` (`formulas` sent, `speakable` required, `spoken_after_repair`),
+`eval/gate.py` (rows carry `spoken` per attempt and `spoken_attempt`; "the app would speak" now counts
+kept answers; "accepted after repair" reported separately), `eval/meaning_check.py` (judges
+`spoken_attempt`), `teacher.py` and `rejudge.py` (store `speakable`). Teacher target selection is
+unchanged: still accepted-only.
+
+Check, no model calls: replaying round 2's stored v6 gate report (`data/out/gate/v6-r2.jsonl`, 2,955
+passages) through the new tool and `spoken_after_repair` gives first answers refused as mostly
+notation 32 (was 617), too long 3 (67); spoken: first 2,907, repair 42, kept first 5, rule reading 1.
+This matches the table in #109 exactly. The repair replay reuses stored repairs, so it holds only
+where v6 also refused.
+
+Symbol filter (`rnmath.symbols`): kept. Notation repairs fall to ~1% of passages but still happen,
+and the filter guards those.

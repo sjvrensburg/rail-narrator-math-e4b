@@ -1,7 +1,7 @@
 """The rail-narrator interpretation prompt (default maths mode), as the app sends it.
 
 Ported from rail-narrator/src/RailNarrator.Inference/MathInterpreter.cs:
-  MathInterpretationPrompt.Version  = "math-interpret/6"
+  MathInterpretationPrompt.Version  = "math-interpret/7"
   MathInterpretationPrompt.System   = the system instruction below
   MathInterpretationPrompt.User     = build_user_text() below
   Formulas(...)                     = _formula_block() below
@@ -14,7 +14,7 @@ the app keys its answers on the version, and so should any training data.
 
 from __future__ import annotations
 
-VERSION = "math-interpret/6"
+VERSION = "math-interpret/7"
 
 SYSTEM = """\
 You are the narrator of an academic document that is being read aloud, passage by passage,

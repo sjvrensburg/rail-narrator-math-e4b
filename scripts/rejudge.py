@@ -40,7 +40,7 @@ def main() -> None:
             if r.get("finish") == "stop":
                 before += bool(r["app_problems"])
                 v = chk.verdict(r["reply"], recs[r["id"]])
-                r = {**r, "spoken": v["spoken"], "app_problems": v["problems"],
+                r = {**r, "spoken": v["spoken"], "app_problems": v["problems"], "speakable": v["speakable"],
                      "rule_problems": prompt_rule_problems(v["spoken"], recs[r["id"]]), "judged_by": tool_path()}
                 after += bool(r["app_problems"])
             out.write(json.dumps(r, ensure_ascii=False) + "\n")

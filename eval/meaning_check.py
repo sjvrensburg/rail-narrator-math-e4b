@@ -35,15 +35,17 @@ KEYS = "ABCD"
 
 
 def final_answers(path: Path, attempt: int = -1) -> dict[str, str]:
-    """id -> the answer the app would speak: last attempt of a gate report or teacher log.
-    attempt=0 takes the first answer instead (before the app's repair turn)."""
+    """id -> the answer the app would speak: a gate report's "spoken_attempt" (math-interpret/7: a
+    first answer kept for style alone when the repair is not accepted), else the last attempt of a
+    gate report or teacher log. attempt=0 takes the first answer instead (before the repair turn)."""
     out = {}
     for ln in path.read_text(encoding="utf-8").splitlines():
         if not ln.strip():
             continue
         r = json.loads(ln)
         if "attempts" in r:
-            a = r["attempts"][attempt]
+            k = r.get("spoken_attempt") if attempt == -1 else None
+            a = r["attempts"][attempt if k is None else k]
             out[r["id"]] = a.get("spoken") or a.get("reply") or ""
         elif "reply" in r:
             out[r["id"]] = r.get("spoken") or r["reply"]

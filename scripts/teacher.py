@@ -184,13 +184,13 @@ def cmd_probe(args) -> None:
     print(reply[:400])
 
 
-def _judge(res: dict, rec: dict, checker: AppChecker) -> tuple[str, list[str], list[str]]:
-    """(spoken, the app's problems, the prompt-rule problems) for one response."""
+def _judge(res: dict, rec: dict, checker: AppChecker) -> tuple[str, list[str], list[str], bool]:
+    """(spoken, the app's problems, the prompt-rule problems, speakable) for one response."""
     if res["finish_reason"] != "stop":
         # The app counts a cut-off answer as a failure, not a shorter answer, and does not repair it.
-        return res["content"], [f"cut off ({res['finish_reason']})"], []
+        return res["content"], [f"cut off ({res['finish_reason']})"], [], False
     v = checker.verdict(res["content"], rec)
-    return v["spoken"], v["problems"], app_check.prompt_rule_problems(v["spoken"], rec)
+    return v["spoken"], v["problems"], app_check.prompt_rule_problems(v["spoken"], rec), v["speakable"]
 
 
 def _done_ids(log_path: Path) -> set[str]:
@@ -265,9 +265,9 @@ def _run(jobs: list[tuple[dict, Path, Path, Path]], args, api_key: str) -> int:
             for turn in range(turns):
                 res = _call(messages, api_key, args.thinking, args.max_tokens)
                 add_usage(res)
-                spoken, app_problems, rule_problems = _judge(res, rec, checker)
+                spoken, app_problems, rule_problems, speakable = _judge(res, rec, checker)
                 attempts.append({"reply": res["content"], "spoken": spoken, "app_problems": app_problems,
-                                 "rule_problems": rule_problems, "finish_reason": res["finish_reason"],
+                                 "speakable": speakable, "rule_problems": rule_problems, "finish_reason": res["finish_reason"],
                                  "model": res["model"], "usage": res["usage"], "seconds": res["seconds"],
                                  "reasoning": res["reasoning"]})
                 # The app repairs only what its own validator refused, and only a finished answer.

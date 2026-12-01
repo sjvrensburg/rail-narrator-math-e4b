@@ -10,7 +10,11 @@ compatible server). Requests are the same ones the teacher receives (scripts/tea
 Judging is the application's own validator (rail-narrator-interpret-export check) plus the prompt
 rules it does not test (rnmath.app_check). As in the app, an answer its validator refuses gets one
 repair turn (the cleaned reply, then the app's RepairRequest); a cut-off answer is a failure and is
-not repaired. Two rates are reported: the first answer, and what the app would speak after repair.
+not repaired. If the repair is not accepted, the app (math-interpret/7, rail-narrator#109) speaks the
+first answer refused for style alone ("speakable": too much notation, or up to twice too long);
+each row's "spoken_attempt" says which attempt the app speaks (null: the rule reading). Rates
+reported: the first answer accepted, the answer accepted after repair, and what the app would speak
+(accepted or kept for style alone, and clean by the prompt rules), which the gate threshold applies to.
 Neither judges meaning: read a sample by hand (--report writes every reply). Thresholds are
 PROVISIONAL (config/train.toml).
 """
@@ -33,7 +37,7 @@ sys.path.insert(0, str(ROOT / "scripts"))
 from teacher import _messages  # noqa: E402  (the same request builder as the teacher)
 
 from rnmath import prompt  # noqa: E402
-from rnmath.app_check import AppChecker, prompt_rule_problems  # noqa: E402
+from rnmath.app_check import AppChecker, prompt_rule_problems, spoken_after_repair  # noqa: E402
 
 
 def ask_full(endpoint: str, model: str, messages: list[dict], max_tokens: int, think: bool = False) -> dict:
@@ -99,11 +103,11 @@ def main() -> None:
     jobs = load(args)
     checker = AppChecker()
 
-    def judge(reply: str, finish: str, rec: dict) -> tuple[str, list[str], list[str]]:
+    def judge(reply: str, finish: str, rec: dict) -> tuple[str, list[str], list[str], bool]:
         if finish != "stop":
-            return reply, [f"cut off ({finish})"], []
+            return reply, [f"cut off ({finish})"], [], False
         v = checker.verdict(reply, rec)
-        return v["spoken"], v["problems"], prompt_rule_problems(v["spoken"], rec)
+        return v["spoken"], v["problems"], prompt_rule_problems(v["spoken"], rec), v["speakable"]
 
     def run(job) -> dict:
         rec, data_dir = job
@@ -114,9 +118,9 @@ def main() -> None:
                 think = args.think and not (turn == 1 and args.no_think_repair)
                 res = ask_full(args.endpoint, args.model, messages, args.max_tokens, think)
                 reply, finish = res["content"], res["finish"]
-                spoken, app_p, rule_p = judge(reply, finish, rec)
-                attempts.append({"reply": reply, "finish": finish, "app_problems": app_p,
-                                 "rule_problems": rule_p, "reasoning": res["reasoning"],
+                spoken, app_p, rule_p, speakable = judge(reply, finish, rec)
+                attempts.append({"reply": reply, "spoken": spoken, "finish": finish, "app_problems": app_p,
+                                 "speakable": speakable, "rule_problems": rule_p, "reasoning": res["reasoning"],
                                  "completion_tokens": res["usage"].get("completion_tokens")})
                 # The app repairs only what its own validator refused, and only a finished answer.
                 if turn == 1 or not app_p or finish != "stop":
@@ -125,7 +129,8 @@ def main() -> None:
                             {"role": "user", "content": prompt.repair_request(app_p)}]
         except Exception as e:
             return {"id": rec["id"], "error": str(e)}
-        return {"id": rec["id"], "kind": rec["kind"], "attempts": attempts}
+        return {"id": rec["id"], "kind": rec["kind"], "attempts": attempts,
+                "spoken_attempt": spoken_after_repair(attempts)}
 
     stats, first_reasons, final_reasons, rows = Counter(), Counter(), Counter(), []
 
@@ -143,8 +148,15 @@ def main() -> None:
             first, last = r["attempts"][0], r["attempts"][-1]
             first_p = first["app_problems"] + first["rule_problems"]
             last_p = last["app_problems"] + last["rule_problems"]
+            k = r["spoken_attempt"]
+            # What the app speaks: the accepted answer, else one kept for style alone, else nothing.
+            spoken_p = (["rule reading"] if k is None
+                        else r["attempts"][k]["rule_problems"])
             stats["first_passed"] += not first_p
-            stats["final_passed"] += not last_p
+            stats["accepted"] += not last_p
+            stats["final_passed"] += not spoken_p
+            stats["kept_for_style"] += k is not None and bool(r["attempts"][k]["app_problems"])
+            stats["rule_reading"] += k is None
             stats["repaired"] += len(r["attempts"]) > 1
             tally(first_reasons, first_p)
             tally(final_reasons, last_p)
@@ -160,9 +172,11 @@ def main() -> None:
     print(f"  first answer passes            {first_rate:6.1%}")
     for reason, count in first_reasons.most_common():
         print(f"    broke '{reason}': {count}")
-    print(f"  the app would speak (repaired) {final_rate:6.1%}  (gate >= {gate['min_pass_rate']:.0%})")
+    print(f"  accepted after repair          {stats['accepted'] / n:6.1%}")
+    print(f"  the app would speak            {final_rate:6.1%}  (gate >= {gate['min_pass_rate']:.0%}; "
+          f"kept for style alone {stats['kept_for_style']}, rule readings {stats['rule_reading']})")
     for reason, count in final_reasons.most_common():
-        print(f"    still broke '{reason}': {count}")
+        print(f"    not accepted '{reason}': {count}")
     toks = sorted(r["attempts"][0]["completion_tokens"] for r in rows
                   if "attempts" in r and r["attempts"][0].get("completion_tokens") is not None)
     if toks:

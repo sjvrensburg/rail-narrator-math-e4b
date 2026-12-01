@@ -8,7 +8,8 @@ under `data/out/` and `artifacts/`, gitignored). Times are SAST.
 
 - **Task contract:** rail-narrator's interpret prompt (`MathInterpreter.cs`), `math-interpret/5`
   until 2026-11-30 20:10, then `/6` (rail-narrator#104). Validator pinned in `artifacts/app-tool/`
-  (rail-narrator `0fcf758`).
+  (rail-narrator `0fcf758`, rebuilt at `f9cd624` on 2026-12-01: docs-only changes, identical prompt;
+  the shared `~/.local/opt` install was rebuilt from the same commit).
 - **Base:** `google/gemma-4-E4B-it` @ `ee0ef6023621cff504d758262d4e04895a5af4a2`. LoRA r16/α32 on the
   text decoder only (q/k/v/o, gate/up/down; 34,881,536 trainable params). Stock mmproj stays valid.
 - **Teacher:** DeepSeek-V4.1-Flash (`deepseek-flash`), thinking `high`, teacher-only guidance

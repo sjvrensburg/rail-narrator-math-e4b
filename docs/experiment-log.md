@@ -366,3 +366,32 @@ in an unattended run.
 13,077 noted rows and off for the rest, 777 repair exchanges, held-out loss on the 298 DeepSeek answers.
 Adapter pushed to the private repo `stefanj0/rnmath-round5-adapter`. Expected ~6 h, ~$15.
 Bundle: private dataset `stefanj0/rnmath-round5-bundle` (rows, referenced images, code, configs).
+
+## 2026-12-01: size probe, stock Gemma-4-26B-A4B-it vs E4B (no training)
+
+`google/gemma-4-26B-A4B-it`: 25.8B parameters, 30 layers, 128 experts with 8 active (~4B active), vision
+tower, no audio; same `Gemma4ForConditionalGeneration` and chat template as E4B. Served as
+unsloth's Q8_0 GGUF (`c099eb4`, 26.9 GB) with the BF16 mmproj, one server at a time
+(`scripts/probe_26b.sh`; `serve_e4b.sh` takes `MMPROJ`). Untuned.
+
+**Gate** (3,304 eval passages): first answer passes 89.2%, accepted after repair 96.7%, the app would
+speak 97.2% (kept for style 17, rule readings 37). Level with stock E4B on form (89.3 / 97.2 / 97.7).
+
+**Meaning check, 4 systems in one blind run** (`data/out/meaning/v7-size-probe`, 300 passages, 4 judges,
+each in its own scratch folder; answers are what the app speaks):
+
+| | correct | minor | wrong | omits | pads | natural |
+|---|---|---|---|---|---|---|
+| stock E4B | 30% | 43% | 27% | 19% | 25% | 2.09 |
+| round 2 (E4B tuned) | 54% | 32% | 14% | 13% | 13% | 2.38 |
+| stock 26B-A4B (untuned) | 67% | 25% | **8%** | 5% | 8% | 2.37 |
+| DeepSeek | 74% | 23% | 3% | 8% | 6% | 2.52 |
+
+Paired wrong: stock E4B vs 26B 66 vs 9 (p < 0.001); **r2 vs 26B 37 vs 19 (p = 0.022)**; 26B vs DeepSeek
+20 vs 6 (p = 0.009); r2 vs DeepSeek 36 vs 4. **The untuned 26B beats the tuned E4B** on meaning, so model
+size is a real part of the remaining gap; fine-tuning the 26B should close more of it. Absolute
+numbers differ from the 3-system run above (round 2 14% wrong here, 9% there): judging varies by
+~5 points between runs, so compare systems within one run only. Judges flagged text layers that
+print ">=" as ">" (7920235f3f, 3093adee8c), scored leniently as before.
+
+Cost to ship: Q8 is 27 GB, Q4 ~15-16 GB (E4B Q4 ~5 GB). A product decision for the operator.

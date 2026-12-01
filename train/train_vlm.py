@@ -1,20 +1,21 @@
 """LoRA fine-tune of Gemma-4-E4B-it on interpretation rows with page crops. Loss on the reply only.
 
 Each row is one passage: the app's system text, a user turn with its crop images and the user text
-(rnmath.prompt), and the teacher's narration as the assistant reply. Batch size 1, with gradient
-accumulation, so no padding and no image-batch collation.
+(rnmath.prompt), and the teacher's narration as the assistant reply. The images are part of every
+row's input; the LoRA sits on the text decoder only, so the vision tower and the stock mmproj stay
+as they are. A row may also carry the app's repair turn (first reply + repair request, the loss on
+the repaired reply only) and a thinking note (Gemma 4 thinking channel, enable_thinking on).
+
+Rows are encoded on demand (RowDataset). make_collate batches rows: per-token tensors are padded on
+the right, image tensors stacked in row order. Batch size comes from the config.
 
 Loss mask: the prompt is rendered with the chat template and tokenised with the same images. The
 reply tokens are everything after the prompt's length. The prefix check fails loudly if the
 template or processor does not give the prompt as a prefix of the full conversation.
 
-Run:
+Run (rounds 1-3 trained with train_unsloth.py, which shares this file's data path):
     .venv/bin/python train/train_vlm.py --config config/train.toml --prepare-only
     .venv/bin/python train/train_vlm.py --config config/train.toml
-
-NOT RUN. The multimodal path (processor, image tokens, Gemma 4 chat template with images) is
-written from the transformers API, not yet executed on this box. Run --prepare-only first and
-read the printed mask before any training.
 """
 
 from __future__ import annotations

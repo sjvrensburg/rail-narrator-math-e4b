@@ -84,6 +84,8 @@ def main() -> None:
     ap.add_argument("--max-tokens", type=int, default=600)
     ap.add_argument("--think", action="store_true",
                     help="thinking mode on (a model trained with thinking notes); raise --max-tokens to match")
+    ap.add_argument("--no-think-repair", action="store_true",
+                    help="with --think: thinking off for the repair turn only")
     ap.add_argument("--workers", type=int, default=4)
     ap.add_argument("--limit", type=int, default=None)
     ap.add_argument("--report", type=Path, default=None)
@@ -109,7 +111,8 @@ def main() -> None:
         attempts = []
         try:
             for turn in range(2):
-                res = ask_full(args.endpoint, args.model, messages, args.max_tokens, args.think)
+                think = args.think and not (turn == 1 and args.no_think_repair)
+                res = ask_full(args.endpoint, args.model, messages, args.max_tokens, think)
                 reply, finish = res["content"], res["finish"]
                 spoken, app_p, rule_p = judge(reply, finish, rec)
                 attempts.append({"reply": reply, "finish": finish, "app_problems": app_p,

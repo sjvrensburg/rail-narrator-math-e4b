@@ -101,8 +101,10 @@ and open questions. Points that need several files to see:
   `targets-eval.jsonl`; the split is made by choosing which document exports feed which file
   (e.g. `export-eval-*` for held-out docs), not by any code.
 - **Training specifics.** LoRA r16/a32 on the text decoder only (regex in `config/train.toml`), so the
-  stock vision tower and `mmproj` stay valid for llama-server. Batch size 1 with gradient accumulation
-  (no padding/image collation). Loss is masked to the reply by rendering the prompt alone and asserting
-  it is a token prefix of the full conversation. `train_vlm.py` has never been run; merge to GGUF is
-  still to be adapted from cavegemma-e4b.
+  stock vision tower and `mmproj` stay valid for llama-server; the crop images are in every row's input.
+  Loss is masked to the reply by rendering the prompt alone and asserting it is a token prefix of the
+  full conversation; repair rows (`repair_turn`) put the refused first answer and the app's repair
+  request in the prompt, and `thinking_note` rows put a note in the thinking channel (it carries loss).
+  Training runs with `train/train_unsloth.py` (shares `train_vlm.py`'s data path), locally or on HF Jobs
+  (`artifacts/hfjob/bundle/run.sh`); `make_collate` batches rows. Merge and GGUF: `scripts/merge_and_gguf.sh`.
 - `data/out/` and `artifacts/` are gitignored and hold exports, generated rows, base weights and adapters.

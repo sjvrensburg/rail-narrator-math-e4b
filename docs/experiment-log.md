@@ -489,3 +489,15 @@ Ops note: `restore_servers.sh` refused to restart the llama services after `quan
 check matched one of this session's own shell wrappers (a command line containing "imatrix"); GTT was
 0.2 GiB and no real job ran, so `CHECK_GPU=0 bash restore_servers.sh` was used. The check can misfire on any
 command line that mentions "imatrix", "merge" or similar.
+
+## 2026-12-02: Gemma-4-26B-A4B full fine-tune launched (operator approved, $100 of HF credit added)
+
+Code review before launch: bundle repo files (`run.sh`, `train_unsloth.py`, `train_vlm.py`, `train-26b.toml`,
+`prompt.py`) byte-identical to the repo; config = the smoke-tested one (batch 1 x 16, lr 1e-4 cosine, 1 epoch,
+LoRA r16/a32 on attention + dense MLP + fused experts, 72.6 GiB peak in the smoke); the 26B chat-template fix is in
+`encode`; merge path (`scripts/merge_lora.py`: PEFT 0.21 `PeftModel` + `merge_and_unload`, fails on leftover LoRA
+keys) is generic but untested on expert LoRA, so a 6-step smoke adapter is pushed in parallel
+(`stefanj0/rnmath-26b-smoke-adapter`, ~$1) to test merge + GGUF while the main run trains.
+
+Jobs (h200, ~$5/h): `rnmath-26b` (full, `stefanj0/rnmath-26b-adapter`, timeout 24 h, est. ~6 h = ~$30-35) and
+`rnmath-26b-smoke-push`. Base downloaded locally (`artifacts/base/gemma-4-26B-A4B-it`, rev 4d7ae49) for the merge.

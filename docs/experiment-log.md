@@ -444,3 +444,21 @@ Round 5 is at least as good as round 2 on every measure; the large gains are in 
 DeepSeek), padding (10% -> 3%) and "correct" (56% -> 69%). The wrong-count gain is not significant on 300
 passages. Judging varies ~3-5 points between runs (r2: 14%, 9%, 11% wrong in three runs), so only
 within-run comparisons count. Round 5's first-answer failures are mostly "mostly reads notation" (54).
+
+**Thinking on vs off** (`data/out/meaning/v7-r5think`, same 300 passages, 4 blind judges, own scratch folders,
+files validated; systems r2, r5 thinking off, r5 thinking on, DeepSeek):
+
+| | correct | minor | wrong | omits | pads | natural |
+|---|---|---|---|---|---|---|
+| round 2 | 50% | 34% | 15% | 12% | 12% | 2.48 |
+| round 5, thinking off | 61% | 28% | 9% | 3% | 3% | 2.51 |
+| round 5, thinking on | 60% | 29% | 9% | 3% | 3% | 2.47 |
+| DeepSeek | 70% | 26% | 3% | 4% | 7% | 2.52 |
+
+Paired wrong: r5 vs r5think **14 vs 14 (p = 1.0)**; r2 vs r5 29 vs 12 (p = 0.012); r2 vs r5think 34 vs 17
+(p = 0.024); r5 vs DeepSeek 25 vs 7 (p = 0.002). **Decision (plan 5.3): ship thinking off.** Thinking on
+gives no gain in meaning or naturalness and costs 2.3x the generated tokens (median 117 vs 50 per first
+answer, p90 220 vs 112). The model keeps the ability (trained on 13,077 noted rows) at no cost to the off mode.
+Round 5 beats round 2 in both runs of the same 300 passages (21 vs 12, p = 0.16 in the first; 29 vs 12,
+p = 0.012 in this one). The two runs share passages and answers, so they are not independent evidence,
+but the direction agrees; round 2 itself moves 11% -> 15% wrong between judge runs.

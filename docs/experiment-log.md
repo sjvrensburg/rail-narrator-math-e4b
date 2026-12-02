@@ -613,3 +613,8 @@ Findings: (1) only MTP speeds up a single stream (1.54x; acceptance ~40-60%, mea
 4 requests give 1.77x the throughput of 1, and MTP adds only +14% on top of that. (3) MTP changed 8/100 answers at one request
 (7/100 at four); at four requests even ngram and the non-started draft differ on 5-6/100, i.e. the identity noise floor at 4 slots is
 ~5%. On every quality measure the MTP answers match the baseline (97% accepted, 100% speakable, same length, similarity 0.997).
+
+Blind pair judgement of the 8 answers where MTP differed from the baseline (`data/out/meaning/v7-spec-pairs`, one judge, 8 passages, file
+validated): **fidelity identical on all 8** (best = tie on every passage); the pairs differ in wording only ("two to the t prime" vs
+"2 to the t prime", "the same double integral" vs the full expression repeated; naturalness at most one point apart). The wording
+changes #25618 predicts are neutral for this task here; 8 pairs show no loss, not that none could occur.

@@ -73,6 +73,9 @@ def load(args) -> list[tuple[dict, Path]]:
             r = json.loads(ln)
             if r.get("images") and (not args.split or r.get("split") == args.split):
                 out.append((r, f.parent))
+    if args.ids:
+        wanted = set(args.ids.read_text().split())
+        out = [(r, d) for r, d in out if r["id"] in wanted]
     if args.limit:
         out = out[: args.limit]
     return out
@@ -92,6 +95,7 @@ def main() -> None:
                     help="with --think: thinking off for the repair turn only")
     ap.add_argument("--workers", type=int, default=4)
     ap.add_argument("--limit", type=int, default=None)
+    ap.add_argument("--ids", type=Path, default=None, help="only these passage ids (whitespace separated)")
     ap.add_argument("--report", type=Path, default=None)
     args = ap.parse_args()
     if bool(args.passages) == bool(args.root):

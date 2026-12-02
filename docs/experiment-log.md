@@ -414,3 +414,33 @@ setup/eval/upload = ~$30-35, adapter to private repo `stefanj0/rnmath-26b-adapte
 refused by the harness's permission check (a spend of this size), so it waits for the operator.
 Command: see the "26B" entry in the experiment log's note below. Merging fused-expert LoRA and GGUF
 conversion are untested.
+
+## 2026-12-02: round 5 (E4B, from the base, `/7` data) trained, gated and judged
+
+**Training** (HF Jobs, a100-large, job `rnmath-round5`, `config/train-round5.toml`): from the base,
+30,479 of 30,703 rows (224 over 3,072 tokens dropped), batch 2 x 8, lr 1e-4 cosine, 1 epoch = 1,905
+steps at ~8.5 s (4 h 32 min, ~$11), peak 47.4 GiB allocated. Train loss 0.312 (mean; 1.23 at step 1,
+~0.27 by step 1,500), held-out loss 0.1717 on DeepSeek's 298 answers on eval documents. Adapter
+`stefanj0/rnmath-round5-adapter` (private). Merged and converted with `merge_and_gguf.sh`: Q8_0
+7.97 GB, embedded chat template identical to stock's.
+
+**Gate** (`scripts/gate_r5_v7.sh`, 3,304 eval passages, thinking off): first answer 97.9%, accepted after
+repair 99.5%, the app would speak 99.9% (kept for style 14, rule readings 1; repair turns 68). Round 2:
+97.9 / 99.6 / 99.8; stock 89.3 / 97.2 / 97.7. Thinking on (300 meaning passages): 97.7 / 99.3 / 100.0; median
+first answer 117 tokens vs 49 (thinking median 36 words).
+
+**Meaning check** (`data/out/meaning/v7-r5`, 300 passages, 4 blind judges, own scratch folders, files
+validated; answers are what the app speaks):
+
+| | correct | minor | wrong | omits | pads | natural |
+|---|---|---|---|---|---|---|
+| stock E4B | 33% | 45% | 22% | 20% | 23% | 2.21 |
+| round 2 | 56% | 33% | 11% | 11% | 10% | 2.52 |
+| **round 5** | **69%** | 23% | **8%** | **2%** | **3%** | **2.55** |
+| DeepSeek | 79% | 17% | 4% | 2% | 4% | 2.63 |
+
+Paired wrong: r2 vs r5 21 vs 12 (p = 0.163, a trend), r5 vs DeepSeek 16 vs 4 (p = 0.012), stock vs r5 58 vs 14.
+Round 5 is at least as good as round 2 on every measure; the large gains are in omissions (11% -> 2%, level with
+DeepSeek), padding (10% -> 3%) and "correct" (56% -> 69%). The wrong-count gain is not significant on 300
+passages. Judging varies ~3-5 points between runs (r2: 14%, 9%, 11% wrong in three runs), so only
+within-run comparisons count. Round 5's first-answer failures are mostly "mostly reads notation" (54).

@@ -626,3 +626,22 @@ pre-pass and upload, ~$10): trainable 24,158,208 params, train loss **0.367**, h
 Losses by size (train / held-out): E2B 0.367 / 0.196, E4B 0.312 / 0.172, 26B-A4B 0.266 / 0.153. Merge 16 s, BF16 GGUF 9.27 GB, Q8_0 4.95 GB
 (stock E2B Q8_0 4.97 GB); embedded chat template identical to the stock E2B GGUF's. Gates of tuned and stock E2B on the 300 meaning
 passages and the anchored meaning check follow.
+
+### E2B results (300 held-out passages, thinking off, Q8_0)
+
+Form gate (app validator + prompt rules): tuned E2B speaks 100.0% (2 kept for style alone, 0 rule readings); stock E2B 91.3% (25 rule
+readings). Unlike E4B, the gate separates stock from tuned at this size.
+
+Blind meaning run `v7-size-e2b` (4 judges, own scratch folders, verdict files validated; compare inside this run only):
+
+| system | correct | minor | wrong | omits | pads | natural | words vs DeepSeek |
+|---|---|---|---|---|---|---|---|
+| stock E2B | 31% | 29% | 41% | 18% | 15% | 1.90 | 0.95 |
+| **tuned E2B** | 60% | 29% | **11%** | 6% | 3% | 2.52 | 1.00 |
+| round 5 (E4B) | 62% | 29% | 8% | 6% | 3% | 2.55 | 1.00 |
+| DeepSeek | 71% | 26% | 2% | 7% | 5% | 2.64 | 1.00 |
+
+Paired exact sign tests on "wrong": stock vs tuned E2B 103 vs 14 (p < 0.001); tuned E2B vs E4B r5 19 vs 11 (p = 0.20, not separable);
+tuned E2B vs DeepSeek 28 vs 2 (p < 0.001); r5 vs DeepSeek 22 vs 4 (p = 0.001). Tuning takes E2B from 41% to 11% wrong; the E2B-to-E4B
+step costs about 3 points (not significant at n = 300), the E4B-to-26B step about 5 more (26B 3%, other run). Judges' per-batch wrong counts for
+tuned E2B: 12 / 9 / 8 / 4. Caveat: one judge per passage; numbers move 3-6 points between judge runs.

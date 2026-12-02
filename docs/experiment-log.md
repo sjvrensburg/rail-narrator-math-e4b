@@ -645,3 +645,18 @@ Paired exact sign tests on "wrong": stock vs tuned E2B 103 vs 14 (p < 0.001); tu
 tuned E2B vs DeepSeek 28 vs 2 (p < 0.001); r5 vs DeepSeek 22 vs 4 (p = 0.001). Tuning takes E2B from 41% to 11% wrong; the E2B-to-E4B
 step costs about 3 points (not significant at n = 300), the E4B-to-26B step about 5 more (26B 3%, other run). Judges' per-batch wrong counts for
 tuned E2B: 12 / 9 / 8 / 4. Caveat: one judge per passage; numbers move 3-6 points between judge runs.
+
+### E2B Q4_K_M (3.42 GB)
+
+`scripts/quant_size.sh` with 100 imatrix chunks on `calib-r5.txt` (E2B template): calibration PPL 13.2 (guard < 30), 3,416,114,464 bytes. Form gate:
+100.0% (4 kept for style alone, 0 rule readings). Blind run `v7-size-e2b-q4` (a fresh judge run, so levels differ from `v7-size-e2b`):
+
+| system | correct | wrong | omits | pads | natural |
+|---|---|---|---|---|---|
+| tuned E2B Q8_0 | 63% | 12% | 3% | 3% | 2.24 |
+| **tuned E2B Q4_K_M** | 61% | **13%** | 2% | 2% | 2.27 |
+| round 5 (E4B Q8_0) | 67% | 9% | 2% | 2% | 2.30 |
+| DeepSeek | 80% | 4% | 2% | 3% | 2.33 |
+
+Q8 vs Q4 "wrong": 10 vs 13 passages, p = 0.68 (no loss shown). E2B Q4 vs E4B r5: 28 vs 16, p = 0.10 (E4B ahead by 4 points, borderline).
+Q4_K_M is the E2B to ship: 3.4 GB.

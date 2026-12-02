@@ -512,3 +512,15 @@ job `rnmath-e2b-smoke` (8 steps, pushes `stefanj0/rnmath-e2b-smoke-adapter`) fir
 mmproj (`unsloth/gemma-4-E2B-it-GGUF` @ 0314792) for the stock baseline; E2B base downloaded locally for the merge.
 Planned comparison (max 4 systems per meaning run, E4B round 5 as the anchor): stock E2B, tuned E2B, tuned E4B,
 DeepSeek; then tuned 26B against tuned E4B and DeepSeek.
+
+**26B merge test on the smoke adapter** (`scripts/merge_test.sh`, services down 08:58-09:01 and restored by the
+script's trap, 3 active afterwards): PEFT 0.21 `merge_lora.py` merged the fused-expert LoRA in 2 min (no leftover
+LoRA keys, key set unchanged), and `convert_hf_to_gguf.py` made a 50.5 GB BF16 GGUF in 1.5 min. The adapter's
+config carries two keys PEFT 0.21 ignores with a warning, `lora_B_layout` and `unsloth_fused_expert_lora`; read in
+unsloth_zoo (`moe_utils.py`), `rank_major` is PEFT's own packing ("PEFT's, and therefore everyone's"), so stock
+PEFT pairs the experts correctly; `grouped_by_expert` is the legacy/override layout and is not what these runs wrote.
+The real check stays end to end: the merged 26B's gate and meaning check (a scrambled merge would collapse).
+
+**E2B smoke** (`rnmath-e2b-smoke`, A100, 8 steps, 400 rows): 24,158,208 trainable params (E4B 34.9M), loss 2.08 ->
+1.49, peak 28.2 GiB. Full E2B run `rnmath-e2b` launched 08:57 (`config/train-e2b.toml`, a100-large, adapter
+`stefanj0/rnmath-e2b-adapter`).

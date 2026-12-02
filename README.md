@@ -27,14 +27,25 @@ gain in meaning (14 vs 14 wrong, p = 1.0) and costs 2.3x the tokens, so it ships
 Round 5's remaining errors are notation conventions (`B_2` read as "B squared", the weak-convergence arrow,
 `∨`), long-expression structure and a few inventions; DeepSeek reads the same inputs at 2-4% wrong, so the
 inputs suffice. The size probe (stock 26B-A4B beats tuned E4B round 2) says model size is part of what is
-left. A 26B fine-tune is configured (`config/train-26b.toml`, smoke-tested, ~$30-35 on an H200) but not run;
-shipping a 15-16 GB model is a product decision (E4B at Q4 is 5.3 GB).
+left. The 26B (3% wrong) and E2B (11-12%) were fine-tuned too; see the size table below.
 
 The full record of what was run, with costs and the negative results, is `docs/experiment-log.md`.
 Why `/7` matters: rail-narrator#109 showed the app's "mostly reads notation" repair made notation-dense
 answers less accurate (omissions 0-1% -> 36-45% after the repair); the fix (passage-relative notation share,
 formula-aware length cap, first answer kept when no repair is accepted) moved the contract, so the data,
 the gate and the targets were rebuilt (`docs/plan-after-109.md`).
+
+### Size range (all tuned from the same recipe; blind meaning check, 300 held-out passages)
+
+| model | stock wrong | tuned wrong | tuned Q4_K_M |
+|---|---|---|---|
+| Gemma-4-E2B | 41% | 11-12% | 3.4 GB (13%) |
+| Gemma-4-E4B | 22-27% | 8-10% | 5.3 GB (10%) |
+| Gemma-4-26B-A4B | 8% | 3% | 16.8 GB (3%, level with DeepSeek) |
+
+Q4_K_M (importance matrix on training conversations) loses nothing measurable at any size. Pick by memory: E2B 3.4 GB, E4B 5.3 GB, 26B 16.8 GB.
+MTP speculative decoding gives 1.2-1.5x for one stream, nothing at 4+ concurrent requests. Running the whole narrator locally (layout, OCR,
+TTS plus this model) may be out of reach for many users. Details: `docs/experiment-log.md`.
 
 ## Pipeline (what was run)
 

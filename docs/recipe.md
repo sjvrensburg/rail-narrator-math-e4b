@@ -104,7 +104,15 @@ Thinking on: no gain (14 vs 14 wrong), 2.3x tokens: off. Q4_K_M vs Q8: wrong onl
 
 ## 8. Size
 
-A stock Gemma-4-26B-A4B (4B active, 26.9 GB at Q8) is wrong on 8% against tuned round 2's 14% in the same run.
-The remaining errors are notation knowledge (`B_2`, convergence arrows, `max`) and long-expression structure: a
-size effect. `config/train-26b.toml` is smoke-tested (72.6 GiB, 9.4 s per step, LoRA also on the fused experts,
-~$30-35 on an H200) and not run. Shipping needs a 15-16 GB model on the listener's machine: a product decision.
+The same recipe run on three sizes (`config/train-e2b.toml`, `train-round5.toml`, `train-26b.toml`; E2B ~$10, E4B ~$11, 26B on an H200 ~$35):
+
+| model | stock wrong | tuned wrong | Q4_K_M size (wrong) |
+|---|---|---|---|
+| E2B | 41% | 11-12% | 3.4 GB (13%) |
+| E4B | 22-27% | 8-10% | 5.3 GB (10%) |
+| 26B-A4B | 8% | 3% | 16.8 GB (3%) |
+
+Held-out loss falls with size (0.196, 0.172, 0.153). The 26B needs LoRA on the fused experts and its chat template's empty thought channel
+handled in `train_vlm.encode`; its imatrix calibration text must be rendered with its own template. Quantise with an importance matrix: no
+measurable loss at any size. MTP drafters (`-it-assistant`) give 1.2-1.5x for a single stream and nothing at 4+ concurrent requests; bulk work gains
+more from concurrency (4 requests = 1.8x). Running the whole app locally (layout, OCR, TTS) may be out of reach for many users.

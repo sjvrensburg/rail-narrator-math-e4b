@@ -660,3 +660,33 @@ tuned E2B: 12 / 9 / 8 / 4. Caveat: one judge per passage; numbers move 3-6 point
 
 Q8 vs Q4 "wrong": 10 vs 13 passages, p = 0.68 (no loss shown). E2B Q4 vs E4B r5: 28 vs 16, p = 0.10 (E4B ahead by 4 points, borderline).
 Q4_K_M is the E2B to ship: 3.4 GB.
+
+## 2026-12-02: more speed measurements (`scripts/spec_more.sh`, n = 100 real requests, temperature 0, services down)
+
+| setup | base | MTP | MTP vs base |
+|---|---|---|---|
+| tuned E4B Q8, GPU, 8 workers | 54.1 tok/s | 57.9 tok/s | +7%, 95/100 identical |
+| tuned E4B Q8, GPU, 16 workers | 55.4 tok/s | 61.6 tok/s | +11%, 95/100 identical |
+| tuned E4B Q4_K_M, CPU only, 1 worker (n = 30) | 18.5 tok/s | 23.3 tok/s | 1.26x, 29/30 identical |
+| tuned 26B Q4_K_M, GPU, 1 worker | 26.0 tok/s | 30.6 tok/s | 1.18x, 95/100 identical |
+| tuned 26B Q4_K_M, GPU, 4 workers | 32.8 tok/s | 32.9 tok/s | none, 89/100 identical |
+
+Concurrency saturates the GPU at 4 requests for E4B (54-55 tok/s at 8 and 16 workers; per-request speed falls to 3.7 tok/s at 16), so
+more workers than ~4-8 only add latency. MTP is worth most for a single stream, also on CPU. The first 8/16-worker try failed with HTTP 400
+(`--parallel 16` at ctx 32768 leaves 2,048 tokens per slot, too little for the page images); re-run at ctx 131072 (files of the failed try in
+`data/out/spec/first-try/`). Differing answers are #25618 wording differences (see the pair judgement above).
+
+## Size table (300 held-out passages; "wrong" from blind runs, compare inside a run only)
+
+| model | stock wrong | tuned wrong | stock / tuned form gate | tuned Q8_0 | tuned Q4_K_M | held-out loss |
+|---|---|---|---|---|---|---|
+| Gemma-4-E2B | 41% | 11-12% | 91.3% / 100% | 4.95 GB | **3.42 GB** (13%) | 0.196 |
+| Gemma-4-E4B | 22-27% | 8-10% | 97.7% / 99.9% | 7.97 GB | **5.30 GB** (10%) | 0.172 |
+| Gemma-4-26B-A4B | 8% | 3% | 97.2% / 100% | 26.9 GB | **16.8 GB** (3%) | 0.153 |
+| DeepSeek (teacher) | | 2-4% | | API | | |
+
+Each step up in size roughly halves the remaining errors beyond E2B-to-E4B (E2B vs E4B p = 0.10-0.20, E4B vs 26B p < 0.001). Q4_K_M with an
+importance matrix costs nothing measurable at any size. Recommendation: **E2B Q4_K_M (3.4 GB)** when memory is tight, **E4B Q4_K_M (5.3 GB)**
+as the default, **26B-A4B Q4_K_M (16.8 GB)** where 16+ GB are free and accuracy matters most (level with DeepSeek, ~26 tok/s here). Caveat:
+the narrator also needs layout analysis, OCR and TTS, so running the whole app locally may be out of reach for many users; the models are
+meant to be published on Hugging Face (Gemma 4 licence terms apply to the derivatives; corpus CC BY / CC BY-SA).

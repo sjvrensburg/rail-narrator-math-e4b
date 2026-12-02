@@ -1,0 +1,51 @@
+# GEMMA-4-E2B-it (dense, 5.1B incl. per-layer embeddings, 35 layers) on round 5's rows: the small end of the
+# size range (E2B / E4B / 26B-A4B), same recipe as round 5. Everything not marked E2B is round 5's value.
+# Hyperparameters for the Gemma-4-E4B interpreter (app default: MathMode.Interpret, image + text).
+# Loaded by train/train_vlm.py and eval/gate.py.
+# LoRA settings follow cavegemma-e4b/training/config_e4b.toml (r16, a32, the same regex).
+
+[model]
+# Local path written by scripts/fetch_base.sh. Same pinned revision as cavegemma-e4b, so both
+# adapters start from identical weights and the same chat template.
+base = "artifacts/base/gemma-4-E2B-it"   # E2B (pinned 4adf157)
+max_seq_length = 3072          # PROVISIONAL: crop image tokens + text + a short reply; check in --prepare-only
+dtype = "bfloat16"
+attn_implementation = "sdpa"
+
+[lora]
+expected_trainable = 0   # E2B: not known yet; the smoke run prints it
+r = 16
+alpha = 32
+dropout = 0.0
+bias = "none"
+# Text decoder only: the vision and audio towers keep the stock mmproj valid.
+target_modules_regex = 'model\.language_model\.layers\.\d+\.(self_attn\.(q|k|v|o)_proj|mlp\.(gate|up|down)_proj)'
+
+[data]
+# Rows from scripts/teacher.py generate. Eval rows come from DIFFERENT documents (split by document).
+train_path = "data/out/targets-round5.jsonl"   # ROUND 5
+eval_path = "data/out/reference/deepseek-meaning300-v7.jsonl"   # ROUND 5: held-out loss only (eval docs)
+
+[train]
+output_dir = "artifacts/adapter-e2b"   # E2B
+num_train_epochs = 1           # operator's choice 2026-11-29: one pass (~12 h with Unsloth), then gate
+per_device_train_batch_size = 2   # ROUND 5: smoke b1 vs b4 matched in loss; b4 peaked at 70.5 of 80 GiB, so 2 x 8 for headroom
+gradient_accumulation_steps = 8   # ROUND 5
+learning_rate = 1e-4           # ROUND 5: round 2's rate (from the base this time)
+lr_scheduler_type = "cosine"
+warmup_ratio = 0.05
+weight_decay = 0.01
+optim = "adamw_torch"
+bf16 = true
+# Off for train_unsloth.py (smoke: 2.1x plain peft, ~46 GiB peak, same losses). Plain peft with it
+# on peaked at 72.9 GiB; set true before running train_vlm.py.
+gradient_checkpointing = false
+logging_steps = 10
+save_steps = 50
+save_total_limit = 3
+seed = 42
+
+# PROVISIONAL. Share of held-out passages whose narration passes every mechanical check
+# (rnmath.speech_check). Set from a baseline run of the stock model, then fixed.
+[gate]
+min_pass_rate = 0.90

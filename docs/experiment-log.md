@@ -501,3 +501,14 @@ keys) is generic but untested on expert LoRA, so a 6-step smoke adapter is pushe
 
 Jobs (h200, ~$5/h): `rnmath-26b` (full, `stefanj0/rnmath-26b-adapter`, timeout 24 h, est. ~6 h = ~$30-35) and
 `rnmath-26b-smoke-push`. Base downloaded locally (`artifacts/base/gemma-4-26B-A4B-it`, rev 4d7ae49) for the merge.
+
+## 2026-12-02: Gemma-4-E2B-it added to the size range (operator's request)
+
+To cover the small end of local users and read the effect of model size: E2B (dense, 5.1B parameters with
+per-layer embeddings, 35 layers, vision + audio towers; same chat template as E4B's base) trained on the same
+round 5 rows with the same recipe (`config/train-e2b.toml`; batch 2 x 8, lr 1e-4, 1 epoch, expected ~$7-10 on an
+A100). Encoding checked on 160 real rows with the E2B processor (plain, thinking, repair: all correct). Smoke
+job `rnmath-e2b-smoke` (8 steps, pushes `stefanj0/rnmath-e2b-smoke-adapter`) first; stock E2B Q8_0 GGUF and its
+mmproj (`unsloth/gemma-4-E2B-it-GGUF` @ 0314792) for the stock baseline; E2B base downloaded locally for the merge.
+Planned comparison (max 4 systems per meaning run, E4B round 5 as the anchor): stock E2B, tuned E2B, tuned E4B,
+DeepSeek; then tuned 26B against tuned E4B and DeepSeek.

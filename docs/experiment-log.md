@@ -524,3 +524,31 @@ The real check stays end to end: the merged 26B's gate and meaning check (a scra
 **E2B smoke** (`rnmath-e2b-smoke`, A100, 8 steps, 400 rows): 24,158,208 trainable params (E4B 34.9M), loss 2.08 ->
 1.49, peak 28.2 GiB. Full E2B run `rnmath-e2b` launched 08:57 (`config/train-e2b.toml`, a100-large, adapter
 `stefanj0/rnmath-e2b-adapter`).
+
+## 2026-12-02: Gemma-4-26B-A4B fine-tuned (round 5 recipe): result
+
+**Training** (`rnmath-26b`, H200, `config/train-26b.toml`): 1,905 steps at 7.2-8 s, 3 h 57 min (~$20), batch 1 x 16, lr 1e-4 cosine,
+LoRA r16 on attention + dense MLP + the fused experts (~494M trainable), train loss 0.266 (E4B 0.312), held-out loss
+0.1533 (E4B 0.1717), peak 85.5 GiB allocated (105 GiB reserved). Merge (PEFT 0.21 `merge_lora.py`, `rank_major`
+expert layout = PEFT's own): 2 min, no leftover LoRA keys; BF16 GGUF 50.5 GB, Q8_0 26.86 GB (embedded template = Google's
+canonical; differs from unsloth's stock GGUF only in a header comment and tool-call string args). Scripts:
+`merge_test.sh`, `gate_size.sh`.
+
+**Gate** (300 meaning passages, thinking off): first answer 98.0%, accepted after repair 99.7%, the app would speak
+100.0% (kept for style 1); median first answer 49 tokens (same as E4B).
+
+**Meaning check, one blind run** (`data/out/meaning/v7-size-26b`, 300 passages, 4 judges with own scratch folders, files
+validated; answers are what the app speaks):
+
+| | correct | minor | wrong | omits | pads | natural |
+|---|---|---|---|---|---|---|
+| E4B round 5 (Q8) | 63% | 25% | 11% | 2% | 2% | 2.52 |
+| stock 26B-A4B (Q8) | 65% | 28% | 7% | 4% | 9% | 2.44 |
+| **tuned 26B-A4B (Q8)** | **71%** | 25% | **3%** | 3% | 3% | **2.58** |
+| DeepSeek | 75% | 22% | 2% | 3% | 6% | 2.61 |
+
+Paired wrong: E4B r5 vs tuned 26B **28 vs 5 (p < 0.001)**; stock vs tuned 26B 18 vs 6 (p = 0.023); **tuned 26B vs DeepSeek
+9 vs 5 (p = 0.42, not distinguishable)**; E4B r5 vs DeepSeek 32 vs 5. **Model size is the main remaining lever:** the same
+data and recipe take the error rate from 11% (E4B) to 3% (26B) in one run, level with the teacher; tuning still helps at 26B
+(padding 9% -> 3%, wrong 7% -> 3%). In this run E4B r5 scores 11% wrong (8-10% in earlier runs): compare inside a run only.
+Cost of the size: Q8 26.9 GB (Q4_K_M would be ~15-16 GB) vs E4B Q4_K_M 5.3 GB.

@@ -462,3 +462,30 @@ answer, p90 220 vs 112). The model keeps the ability (trained on 13,077 noted ro
 Round 5 beats round 2 in both runs of the same 300 passages (21 vs 12, p = 0.16 in the first; 29 vs 12,
 p = 0.012 in this one). The two runs share passages and answers, so they are not independent evidence,
 but the direction agrees; round 2 itself moves 11% -> 15% wrong between judge runs.
+
+## 2026-12-02: round 5 as Q4_K_M with an importance matrix (plan step 6.1)
+
+`scripts/make_calib.py` renders 1,300 seeded training conversations (text only, 7.4 MB) with the chat template;
+`scripts/quant_r5.sh`: `llama-imatrix -c 2048 --chunks 150` on the BF16 GGUF (15 min, PPL 10.2 on the calibration
+text), `llama-quantize Q4_K_M --imatrix` -> `gemma-4-E4B-it-rnmath-r5-Q4_K_M-imat.gguf` **5.30 GB** (Q8_0 7.97 GB).
+Gate on the 300 meaning passages: the app would speak 100.0% (kept for style 2, rule readings 0).
+
+**Meaning check, Q8 vs Q4** (`data/out/meaning/v7-r5q4`, 300 passages, 4 blind judges, own scratch folders, files
+validated; with r2 and DeepSeek):
+
+| | correct | minor | wrong | omits | pads | natural |
+|---|---|---|---|---|---|---|
+| round 2 (Q8) | 57% | 30% | 13% | 10% | 11% | 2.46 |
+| round 5 Q8_0 | 68% | 23% | 9% | 3% | 2% | 2.50 |
+| round 5 Q4_K_M | 71% | 19% | 10% | 3% | 2% | 2.50 |
+| DeepSeek | 77% | 21% | 2% | 4% | 7% | 2.53 |
+
+Paired wrong: r5 vs r5q4 5 vs 8 (p = 0.58), r2 vs r5 24 vs 12 (p = 0.065), r2 vs r5q4 24 vs 15 (p = 0.20), r5 vs DeepSeek
+27 vs 6. **Decision (plan 6.1): Q4_K_M ships** (not significantly worse than Q8, 34% smaller). Third judged run of
+the same 300 passages: r2 vs r5 wrong 21/12 (p = 0.16), 29/12 (p = 0.012), 24/12 (p = 0.065): consistently in
+round 5's favour, 11-15% -> 8-9% wrong, omissions 10-12% -> 3%.
+
+Ops note: `restore_servers.sh` refused to restart the llama services after `quant_r5.sh` because its GPU-job
+check matched one of this session's own shell wrappers (a command line containing "imatrix"); GTT was
+0.2 GiB and no real job ran, so `CHECK_GPU=0 bash restore_servers.sh` was used. The check can misfire on any
+command line that mentions "imatrix", "merge" or similar.

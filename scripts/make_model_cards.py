@@ -17,6 +17,8 @@ from rnmath.prompt import SYSTEM, VERSION  # noqa: E402
 
 OUT = ROOT / "artifacts/release"
 NS = "stefanj0"
+APP = "[rail-narrator](https://sjvrensburg.github.io/rail-narrator/)"
+CODE = "https://github.com/sjvrensburg/rail-narrator-math-e4b"
 PROFILES = tomllib.loads((ROOT / "config/models.toml").read_text())
 EXTRA = {  # per size: stock-wrong, form gate stock/tuned, adapter dir, GGUF files, repo slug, human name, speed note
     "e2b": dict(slug="e2b", human="Gemma-4-E2B-it", stock="41%", gate="91.3% / 100%", adapter="adapter-e2b",
@@ -114,7 +116,7 @@ tags: [lora, gemma4, speech, mathematics, accessibility]
 # rail-narrator maths narrator, LoRA for {e['human']}
 
 A LoRA (r16, alpha 32, text decoder only) that makes {e['human']} read mathematics aloud: given a passage crop, its garbled text layer and
-the surrounding text, it writes the plain sentences a narrator would say. Built for the open-source rail-narrator document reader.
+the surrounding text, it writes the plain sentences a narrator would say. Built for {APP}, an open-source document reader that reads PDFs aloud, maths included.
 Base revision `{p['base_rev']}`; {p['trainable_params']:,} trainable parameters. The vision tower is untouched, so the stock multimodal projector
 stays valid.
 
@@ -124,7 +126,7 @@ Merged GGUF files (Q8_0 and Q4_K_M): `{NS}/rail-narrator-math-{e['slug']}-GGUF`.
 {request_section()}
 {LIMITS}
 {LIC.format(repo=p['base_repo'])}
-Training: one epoch from the base on HF Jobs ({p['hf_flavor']}), batch {p['batch']}, learning rate 1e-4, loss on the reply only. See `RECIPE.md`.
+Training: one epoch from the base on HF Jobs ({p['hf_flavor']}), batch {p['batch']}, learning rate 1e-4, loss on the reply only. See `RECIPE.md` and {CODE} (data pipeline, training configs, evaluation).
 """
 
 
@@ -137,7 +139,7 @@ tags: [gguf, llama.cpp, gemma4, speech, mathematics, accessibility]
 
 # rail-narrator maths narrator, {e['human']} (GGUF)
 
-{e['human']} fine-tuned to read mathematics aloud for the rail-narrator document reader (adapter: `{NS}/rail-narrator-math-{e['slug']}`).
+{e['human']} fine-tuned to read mathematics aloud for {APP}, an open-source document reader that reads PDFs aloud, maths included (adapter: `{NS}/rail-narrator-math-{e['slug']}`).
 
 | file | size | use |
 |---|---|---|
@@ -159,7 +161,7 @@ OpenAI-compatible endpoint with the crops as base64 `image_url` parts before the
 
 {request_section()}
 {LIMITS}
-{LIC.format(repo=p['base_repo'])}See `RECIPE.md` for how it was made.
+{LIC.format(repo=p['base_repo'])}See `RECIPE.md` and {CODE} for how it was made.
 """
 
 

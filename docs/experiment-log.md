@@ -562,3 +562,21 @@ rendered by the 26B template (`make_calib.py ... 1300 <26B tokenizer dir>` -> `c
 **8.3** (E4B r5 6.4). The model and the merge were fine; `quant_size.sh` refuses to quantise when the calibration perplexity is
 over 30. Lesson: render calibration (and any text a template-sensitive model sees) with the model's own template.
 Ops: my first `pkill -f llama-imatrix` matched my own shell commands and killed them; stray processes are now killed by exact pid.
+
+**26B as Q4_K_M** (`scripts/quant_size.sh`, imatrix on 1,300 training conversations rendered with the 26B template, `-c 2048
+--chunks 100` from the Q8 file, calibration PPL 8.34; Q4_K_M from BF16): **16.80 GB** (Q8 26.86 GB). Gate (300 passages): first
+answer 98.0%, accepted after repair 99.0%, the app would speak 100.0% (kept for style 3); median 50 tokens per answer.
+
+Meaning check C (`data/out/meaning/v7-size-26b-q4`, 300 passages, 4 blind judges with own scratch folders, files validated):
+
+| | correct | minor | wrong | omits | pads | natural | size |
+|---|---|---|---|---|---|---|---|
+| E4B round 5 (Q8) | 66% | 23% | 11% | 3% | 4% | 2.62 | 8.0 GB |
+| tuned 26B Q8_0 | 75% | 22% | 3% | 2% | 4% | 2.69 | 26.9 GB |
+| **tuned 26B Q4_K_M** | **75%** | 22% | **3%** | 2% | 3% | **2.67** | **16.8 GB** |
+| DeepSeek | 72% | 25% | 3% | 4% | 5% | 2.62 | API |
+
+Paired wrong: Q8 vs Q4 **2 vs 3 (p = 1.0)**; E4B r5 vs 26B Q4 29 vs 7 (p < 0.001); 26B Q4 vs DeepSeek 9 vs 7 (p = 0.80).
+**The 26B ships as Q4_K_M with no measurable loss** (this run's judges put DeepSeek at 3% wrong, so the 26B is level with the
+teacher on meaning). Footprint 16.8 GB vs the E4B's 5.3 GB: the choice between them is a product decision about the
+listener's machine; the E4B Q4_K_M remains the small option, E2B (running) the smallest.

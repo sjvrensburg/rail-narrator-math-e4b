@@ -580,3 +580,36 @@ Paired wrong: Q8 vs Q4 **2 vs 3 (p = 1.0)**; E4B r5 vs 26B Q4 29 vs 7 (p < 0.001
 **The 26B ships as Q4_K_M with no measurable loss** (this run's judges put DeepSeek at 3% wrong, so the 26B is level with the
 teacher on meaning). Footprint 16.8 GB vs the E4B's 5.3 GB: the choice between them is a product decision about the
 listener's machine; the E4B Q4_K_M remains the small option, E2B (running) the smallest.
+
+## 2026-12-02: speculative decoding for bulk conversion (operator's question)
+
+Question: would a drafter speed up converting whole documents to audio? Tools: llama.cpp `e574a17b0` (2026-11-15) has `--spec-type
+draft-simple | draft-mtp | ngram-simple | ngram-mod | ...`; Google publishes official Gemma 4 "assistant" drafters
+(`google/gemma-4-{E2B,E4B,26B-A4B,12B,31B}-it-assistant`, Apache-2.0, ~78M parameters for E2B/E4B, 420M for the 26B-A4B);
+our converter does not know that architecture, so Unsloth's ready-made MTP GGUFs were used
+(`unsloth/gemma-4-*-GGUF/MTP/mtp-*-Q8_0.gguf`: 98 MB for E4B, 462 MB for the 26B).
+
+**Caveat (operator): llama.cpp issue #25618** ("Speculative decoding (draft-mtp / draft-dspark): greedy output diverges from vanilla on
+quantized targets", open, `bug-unconfirmed`): speculation can change greedy wording because verifying several drafted tokens runs other
+kernels than decoding one (batch non-invariance), seen on Vulkan, CUDA, Metal, ROCm and CPU, with Gemma 4 MTP and the 26B MoE; ngram modes are
+reported lossless; the same thread shows `-ub` and prompt-cache hits change greedy output without any speculation. So identity with
+the baseline is NOT the test: `scripts/spec_bench.py` still prints it, `scripts/spec_quality.py` scores validator acceptance, word
+similarity and length, and a blind pair judgement covers the differing answers.
+
+`scripts/spec_bench.sh` (services down, restored by trap): the app's real requests for 100 meaning passages at temperature 0 on the
+tuned E4B Q8_0, 1 and 4 concurrent requests (server `--parallel 4`), Vulkan GPU:
+
+| mode | 1 request: tok/s | 4 concurrent: tok/s overall | validator accepts / speaks | similarity to baseline |
+|---|---|---|---|---|
+| no speculation | 26.9 | 47.5 | 97% / 100% | 1.000 |
+| ngram-mod | 26.9 | 52.1 | 97% / 100% | 1.000 / 0.998 |
+| ngram-simple | 27.6 | 46.3 | 97% / 100% | 1.000 / 0.998 |
+| **draft-mtp (Google MTP)** | **41.4 (1.54x)** | **54.1 (+14%)** | 97% / 100% | 0.997 / 0.998 |
+| draft-simple, stock E2B Q8 | 27.0 | 47.0 | not started | llama.cpp: "target and draft vocabs are not compatible" |
+
+Findings: (1) only MTP speeds up a single stream (1.54x; acceptance ~40-60%, mean 2-3 tokens per step); ngram modes never engaged
+(acceptance 4-13%: narrations share few exact token runs with the text layer), and the E2B draft model is refused by this build
+(its output is the baseline's, not a measurement). (2) For bulk conversion the first lever is concurrency, not a drafter:
+4 requests give 1.77x the throughput of 1, and MTP adds only +14% on top of that. (3) MTP changed 8/100 answers at one request
+(7/100 at four); at four requests even ngram and the non-started draft differ on 5-6/100, i.e. the identity noise floor at 4 slots is
+~5%. On every quality measure the MTP answers match the baseline (97% accepted, 100% speakable, same length, similarity 0.997).

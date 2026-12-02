@@ -552,3 +552,13 @@ Paired wrong: E4B r5 vs tuned 26B **28 vs 5 (p < 0.001)**; stock vs tuned 26B 18
 data and recipe take the error rate from 11% (E4B) to 3% (26B) in one run, level with the teacher; tuning still helps at 26B
 (padding 9% -> 3%, wrong 7% -> 3%). In this run E4B r5 scores 11% wrong (8-10% in earlier runs): compare inside a run only.
 Cost of the size: Q8 26.9 GB (Q4_K_M would be ~15-16 GB) vs E4B Q4_K_M 5.3 GB.
+
+**26B Q4_K_M: a calibration-text trap (resolved).** `llama-imatrix` on the tuned 26B reported perplexity 130-157 on
+`calib-r5.txt` (E4B 6.4 on the same text), from the BF16 and from the Q8_0 file. `scripts/ppl_probe.sh` (8 chunks): stock 26B 61,
+tuned 26B 98. Cause: the text was rendered with E4B's chat template, which has no empty thought channel
+(`<|channel>thought\n<channel|>`) after `<|turn>model`; the 26B's template adds it to the generation prompt and training
+learned the reply after it, so every reply began with a very unlikely token and the numbers were inflated. With the text
+rendered by the 26B template (`make_calib.py ... 1300 <26B tokenizer dir>` -> `calib-r5-26b.txt`): stock 26B **9.2**, tuned 26B
+**8.3** (E4B r5 6.4). The model and the merge were fine; `quant_size.sh` refuses to quantise when the calibration perplexity is
+over 30. Lesson: render calibration (and any text a template-sensitive model sees) with the model's own template.
+Ops: my first `pkill -f llama-imatrix` matched my own shell commands and killed them; stray processes are now killed by exact pid.

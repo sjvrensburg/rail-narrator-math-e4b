@@ -5,14 +5,15 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 ## Working rules
 
 - **Purpose.** Replace rail-narrator's frontier-API maths interpretation (default `MathMode.Interpret`)
-  with a local LoRA on Gemma-4-E4B-it. The app's prompt (`math-interpret/5`, `MathInterpreter.cs`) is
-  the contract. Follow it; do not change the task to suit the model.
+  with a local LoRA on Gemma-4-E4B-it. The app's prompt (`math-interpret/7`, `MathInterpreter.cs`; rail-narrator
+  `215f4ea`, v0.1.13) is the contract. Follow it; do not change the task to suit the model.
 - **Prompt sync.** `src/rnmath/prompt.py` is ported from `MathInterpreter.cs`. If the C# changes, update
   the Python, bump `VERSION` on both sides, and run `pytest`. `tests/test_prompt_sync.py` must pass.
   The app's validator is pinned too: `rnmath.app_check` uses `artifacts/app-tool/` (a build of
   rail-narrator's `tools/RailNarrator.InterpretExport`, commit in `SOURCE.txt`) before the copy on PATH.
   When the app's prompt or validator moves, rebuild it there and re-judge stored answers
-  (`scripts/rejudge.py`); results judged by different validator versions are not comparable.
+  (`scripts/rejudge.py`, `--teacher-logs` for teacher logs); results judged by different validator
+  versions are not comparable. The pinned build is `215f4ea` (`/7`: `check` reports `speakable` and reads `formulas`).
 - **Exports are the source of inputs.** Requests come from `rail-narrator/tools/RailNarrator.InterpretExport`,
   which reuses the app's own planner and crops. Do not re-implement cropping here.
 - **Teacher is DeepSeek (operator's decision).** Keys come only through `obsidian-keys run DEEPSEEK_API_KEY --`.
@@ -22,8 +23,11 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
   The copy and date go with the data.
 - **Local model at serving time.** The fine-tune runs locally. A frontier model is not a fallback in this project.
 - **Probe before generating.** `teacher.py probe` must succeed on the current model id before `generate`.
-- **Do not start training, merging or serving** without the operator's go-ahead. Training needs the GPU's
-  unified memory; the llama-server units hold it.
+- **Training, merging and serving need the operator's go-ahead** (granted for the 2026-12-01/02 session,
+  incl. running `takedown_servers.sh` / `restore_servers.sh` and HF Jobs for round 5; a full 26B run and any
+  other large spend were NOT covered and the harness refused them). Training runs on HF Jobs; the local GPU's
+  unified memory is held by the llama-server units, so gates run one server at a time with them down.
+  `restore_servers.sh` can misfire on a shell command that mentions "imatrix"/"merge": check the GPU, then `CHECK_GPU=0`.
 - **No hand-written training rows.** Targets come only from the teacher. A row is kept only if the
   app's own validator accepts it (`rail-narrator-interpret-export check`, via `rnmath.app_check`) and
   it passes `speech_check`'s prompt rules; the app's length rule replaces ours. A refused first answer
@@ -38,8 +42,11 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
   caporin and francq papers have unknown licenses and stay out (operator's decision, 2026-11-29);
   their data sits in `data/out/excluded-unlicensed/` for reference only.
 - **Split by document.** Eval passages come from documents not in training. Use the `split` field in the manifest.
-- **Thresholds are provisional** until a baseline run of the stock model is read (`config/train.toml [gate]`).
-- **Meaning is not checked by the gate.** Read a sample of targets and held-out replies by hand.
+- **The gate no longer separates models** under `/7` (stock 97.7%, round 5 99.9%; threshold 90%).
+- **Meaning is not checked by the gate.** Use `eval/meaning_check.py` (blind judges, one scratch folder each,
+  compare systems inside one run only) and read a sample of targets and held-out replies by hand.
+- **Shipped model (2026-12-02):** round 5, thinking off, Q4_K_M with an imatrix on training conversations
+  (`scripts/quant_r5.sh`); thinking on gave no gain. Details and the 26B probe: `docs/experiment-log.md`, `README.md`.
 
 ## Commands
 
@@ -109,5 +116,5 @@ and open questions. Points that need several files to see:
   full conversation; repair rows (`repair_turn`) put the refused first answer and the app's repair
   request in the prompt, and `thinking_note` rows put a note in the thinking channel (it carries loss).
   Training runs with `train/train_unsloth.py` (shares `train_vlm.py`'s data path), locally or on HF Jobs
-  (`artifacts/hfjob/bundle/run.sh`); `make_collate` batches rows. Merge and GGUF: `scripts/merge_and_gguf.sh`.
+  (`scripts/hfjob_run.sh`, bundled by `scripts/make_hf_bundle.sh`); `make_collate` batches rows. Merge and GGUF: `scripts/merge_and_gguf.sh`.
 - `data/out/` and `artifacts/` are gitignored and hold exports, generated rows, base weights and adapters.

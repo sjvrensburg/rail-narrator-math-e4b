@@ -3,99 +3,107 @@
 A LoRA fine-tune of **Gemma-4-E4B-it** that replaces rail-narrator's frontier-API maths
 interpretation (the app's default mode, `MathMode.Interpret`). Input: the page crop of a
 passage, its garbled text layer, optional formula-model LaTeX, and the text around it. Output: the
-plain sentences a narrator would say in its place.
+plain sentences a narrator would say in its place. The contract is the app's own prompt
+(`math-interpret/7`, `rail-narrator/src/RailNarrator.Inference/MathInterpreter.cs`) and its validator.
 
-**Status: data generation in progress; training not run.** The teacher is DeepSeek. Its image
-input was confirmed by one probe call. The training script is written but not yet run on this box.
+## Status (2026-12-02)
 
-## Why this design
+**Round 5 is the model to ship: Q4_K_M, thinking off.** Trained from the base on 30,479 teacher rows
+(DeepSeek) under the `/7` contract. Numbers are on 300 held-out passages from documents the training
+never saw, judged blind by Claude reviewers (accuracy, naturalness, verbosity); only comparisons inside
+one run are reliable (the same answers move 3-4 points between judge runs).
 
-rail-narrator sends frontier models four kinds of request. The default path, `MathMode.Interpret`, is the one
-every user hits, so it is the one this model replaces. Its prompt is `math-interpret/5`
-(`rail-narrator/src/RailNarrator.Inference/MathInterpreter.cs`). The output is speech, not JSON.
-A sentence with inline maths needs the page image, because the formula model only reads display
-equations. The model is therefore multimodal, on the local Gemma-E4B and its `mmproj`.
+| | wrong | omits | pads | natural (1-3) | size |
+|---|---|---|---|---|---|
+| stock Gemma-4-E4B-it | 22-27% | 19-26% | 20-25% | 2.1-2.2 | 8.0 GB (Q8) |
+| round 2 (the `/6` model) | 9-15% | 10-13% | 10-13% | 2.5 | 8.0 GB |
+| **round 5, Q4_K_M** (Q8_0: 8-9% wrong) | **10%** | **3%** | **2%** | **2.5** | **5.3 GB** |
+| DeepSeek (the teacher) | 2-4% | 2-8% | 3-7% | 2.5-2.6 | API |
+| stock Gemma-4-26B-A4B (untuned) | 8% | 5% | 8% | 2.4 | 26.9 GB (Q8) |
 
-## Pipeline
+The form gate (the app's validator plus the prompt rules, 3,304 eval passages) no longer separates the
+models: stock passes 97.7%, round 2 99.8%, round 5 99.9%. Thinking on (trained, 13,077 noted rows) gives no
+gain in meaning (14 vs 14 wrong, p = 1.0) and costs 2.3x the tokens, so it ships off.
+Round 5's remaining errors are notation conventions (`B_2` read as "B squared", the weak-convergence arrow,
+`∨`), long-expression structure and a few inventions; DeepSeek reads the same inputs at 2-4% wrong, so the
+inputs suffice. The size probe (stock 26B-A4B beats tuned E4B round 2) says model size is part of what is
+left. A 26B fine-tune is configured (`config/train-26b.toml`, smoke-tested, ~$30-35 on an H200) but not run;
+shipping a 15-16 GB model is a product decision (E4B at Q4 is 5.3 GB).
+
+The full record of what was run, with costs and the negative results, is `docs/experiment-log.md`.
+Why `/7` matters: rail-narrator#109 showed the app's "mostly reads notation" repair made notation-dense
+answers less accurate (omissions 0-1% -> 36-45% after the repair); the fix (passage-relative notation share,
+formula-aware length cap, first answer kept when no repair is accepted) moved the contract, so the data,
+the gate and the targets were rebuilt (`docs/plan-after-109.md`).
+
+## Pipeline (what was run)
 
 ```
-rail-narrator/tools/RailNarrator.InterpretExport   (C#, no model calls)
-   │  the exact request the app would send: crops, text layer, context, LaTeX
+rail-narrator/tools/RailNarrator.InterpretExport  (pinned build in artifacts/app-tool, SOURCE.txt)
+   │  export --corpus config/corpus.jsonl --pdf-dir data/corpus/pdf --out data/out/corpus-v7
+   │  (the app's planner and crops; 250 arXiv papers, CC licences, split by document: 220 train / 30 eval)
    ▼
-data/out/export-<doc>/passages.jsonl + img/
-   │  scripts/teacher.py generate   (DeepSeek, via obsidian-keys; keeps speech_check passes)
+scripts/teacher.py generate-corpus      DeepSeek (thinking high, teacher-only guidance), the app's one repair turn;
+   │                                    scripts/rejudge.py + seed_teacher_logs.py reuse answers across validators
    ▼
-data/out/targets-<split>.jsonl      split BY DOCUMENT: train docs ≠ eval docs
-   │  train/train_vlm.py            LoRA r16/a32, text decoder only, loss on the reply only
+scripts/teacher.py refilter + merge     the target is what the app speaks (rnmath.app_check.spoken_after_repair):
+   │                                    an accepted answer, else a first answer refused for style alone
    ▼
-artifacts/adapter/final  →  merge + mmproj → llama-server (to do: adapt cavegemma's merge)
+scripts/make_round5_set.py              first answers (with thinking notes where made for exactly that answer, else
+   │                                    plain) + repair exchanges only for targets that are repairs
    ▼
-eval/gate.py                       same held-out passages: stock vs tuned, same night
+scripts/make_hf_bundle.sh + scripts/hfjob_run.sh     HF Jobs, A100 80 GB, Unsloth, batch 2 x 8, 1 epoch (~4.5 h, ~$11)
+   ▼
+scripts/merge_and_gguf.sh               merge, BF16 GGUF, Q8_0; scripts/quant_r5.sh: importance matrix + Q4_K_M
+   ▼
+eval/gate.py (scripts/gate_r5_v7.sh)    the app's validator on every eval passage, one llama-server at a time
+eval/meaning_check.py                   blind meaning check: ids, prepare, 4 judge agents, aggregate (paired sign tests)
 ```
 
 ## Running it
 
 ```bash
-# 1. Export a document (no model calls). Layout and formula models live in ~/.local/share/rail-narrator/models.
-dotnet run --project ../rail-narrator/tools/RailNarrator.InterpretExport -- paper.pdf \
-    ~/.local/share/rail-narrator/models/docling-layout-heron.onnx \
-    --out data/out/export-<name> --formula-model ~/.local/share/rail-narrator/models/PP-FormulaNet_plus-M.onnx
-
-# 2. Probe DeepSeek with one image (one paid call). Read the reply before generating.
-~/.local/bin/obsidian-keys run DEEPSEEK_API_KEY -- .venv/bin/python scripts/teacher.py probe data/out/export-<name>/passages.jsonl
-
-# 3. Generate training rows for a document.
-~/.local/bin/obsidian-keys run DEEPSEEK_API_KEY -- .venv/bin/python scripts/teacher.py generate \
-    data/out/export-<name>/passages.jsonl data/out/targets-<split>.jsonl --thinking high --workers 8
-
-# 4. Tests (prompt sync against MathInterpreter.cs, layout of the user text, speech checks).
+# Tests (prompt sync against MathInterpreter.cs: check it ran, not skipped).
 RAIL_NARRATOR_SRC=../rail-narrator .venv/bin/python -m pytest
-```
 
-The key is never exported into the shell. `obsidian-keys run` hands it to that one process only
-(see `~/obsidian-desktop/docs` and its `bin/obsidian-keys`).
+# Export, gate, meaning check: see CLAUDE.md "Commands" and the scripts above. Paid steps need the
+# operator's approval (the DeepSeek balance is final); the key is never put in the shell:
+~/.local/bin/obsidian-keys run DEEPSEEK_API_KEY -- .venv/bin/python scripts/teacher.py probe <passages.jsonl>
+```
 
 ## Decisions
 
-- **Teacher: DeepSeek `deepseek-flash`.** Chosen by the operator. DeepSeek's Terms of Use (section
-  4.2(3), as fetched) permit using outputs for training other models, "as long as such usage is
-  legal and adhere to these Terms". Keep the date of that copy with the data. Its vision support
-  was checked by one probe call, not from DeepSeek's documentation.
-- **Requests match the app.** The teacher and the student get the same system text and the same
-  user text (`src/rnmath/prompt.py`), with crops first. The one exception (operator's decision, 2026-11-29): the teacher may get
-  extra guidance appended to the system text (`--guidance config/teacher-guidance/<name>.md`). It clarifies
-  the app's rules without changing the task; the student and the gate always see the plain app request,
-  so the better behaviour is trained into the weights. Each row records which guidance produced it. A row's narration is kept only if it passes
-  `speech_check`, which mirrors the prompt's rules: no symbols, no markdown, no quotation marks, no
-  mention of the image or text layer, no citation markers, no preamble, and a length limit.
-- **Split by document.** Eval passages must come from papers the training never saw.
-- **Model: Gemma-4-E4B-it, bf16 LoRA r16/a32.** The same base and LoRA settings as
-  cavegemma-e4b. Image tokens increase the sequence length, so `max_seq_length` is provisional.
+- **Teacher: DeepSeek `deepseek-flash`.** Chosen by the operator. Its Terms of Use (4.2(3), as fetched) permit
+  training other models on outputs; the copy and date go with the data.
+- **Requests match the app.** Teacher, student and gate share one request builder (`scripts/teacher.py::_messages`);
+  only the teacher gets extra guidance (`config/teacher-guidance/`), and no guidance reaches the student.
+- **The app's validator is the filter and the metric** (`rnmath.app_check`, the pinned `check` tool), plus the
+  prompt rules the app does not test (`rnmath.speech_check`) and a symbol filter for repairs (`rnmath.symbols`).
+- **Split by document; licensed corpus only** (arXiv, pre-2023, CC0 / CC BY / CC BY-SA).
+- **No hand-written rows.** Targets come only from the teacher.
+- **Training on HF Jobs**, the local box only serves and judges (the LoRA is text-decoder only, so the stock
+  `mmproj` stays valid).
+- **Meaning first, then naturalness, then length** (operator). The gate is a secondary check.
 
-## Open questions
+## Open
 
-1. **Coverage.** Passages are whatever the app's layout model finds. Check that the export covers
-   the cases that matter: long sentences with inline maths, lead-ins to equations, and tables that
-   are not narrated.
-2. **Teacher quality.** Read a sample of training rows by hand before scaling up. A systematically
-   wrong teacher produces a systematically wrong student.
-3. **Meaning checks.** `speech_check` tests form, not meaning. Some check of meaning against the
-   page is needed, by hand or by a stronger judge. The gate does not provide it yet.
-4. **Image budget.** The processor's image token count per crop affects memory and speed. Check it
-   in the `--prepare-only` run.
-5. **Interpretation cache.** The app caches its frontier answers. If the cache is still on disk, it
-   can be matched against the exports (same crops, same keys) as extra training data. Not done.
+1. **Size.** Fine-tune Gemma-4-26B-A4B (smoke passed; the full run waits for the operator). The merged model's
+   fused-expert LoRA and its GGUF conversion are untested.
+2. **Repair rows** (777, 2.5% of the set) are the weakest targets (one invents content). Cut them first if a
+   later round pads more.
+3. **Judge noise.** One Claude judge per passage; run-to-run differences of 3-4 points. A second judge family
+   would tell more.
+4. **Interpretation cache** from the app as extra data: not done.
 
 ## Layout
 
 ```
-config/train.toml        model, LoRA, data paths, provisional gate
-src/rnmath/prompt.py     math-interpret/5 system text and user-text builder (ported)
-src/rnmath/speech_check.py  mechanical rules from the system prompt
-scripts/teacher.py       DeepSeek probe and generation
-scripts/fetch_base.sh    pinned base download
-train/train_vlm.py       LoRA trainer, loss on the reply only (NOT RUN)
-eval/gate.py             held-out gate per served model
-tests/                   prompt sync vs MathInterpreter.cs, user text layout, speech checks
-data/out/                exports and generated rows (gitignored)
+config/                  corpus manifests, train configs (round 2/3/5, think1, 26B), teacher guidance
+src/rnmath/              prompt.py (ported), app_check.py (the app's verdict), speech_check.py, symbols.py
+scripts/                 teacher.py, rejudge.py, seed_teacher_logs.py, make_*_set.py, HF job and quantisation scripts
+train/                   train_vlm.py (data path), train_unsloth.py (model side)
+eval/                    gate.py, meaning_check.py, meaning_judge.md, meaning ids (v6 and current)
+docs/                    experiment-log.md, plan-after-109.md
+tests/                   prompt sync, user text layout, app check, speech checks, symbols, teacher target choice
+data/out/, artifacts/    exports, rows, adapters, GGUFs (gitignored)
 ```

@@ -1,6 +1,6 @@
 # Plan for when rail-narrator#109 is addressed
 
-Status at pause (2026-12-01): round 2 is the best model (v6 gate 90.5%, ~13% wrong in the meaning
+Status at pause (2026-12-01; resumed and carried out 2026-12-01/02, see experiment-log.md): round 2 is the best model (v6 gate 90.5%, ~13% wrong in the meaning
 check, DeepSeek ~5%). Round 3 (on-policy repairs) gained nothing. Thinking model 1 is trained but
 not evaluated on meaning. #109 shows that the app's "mostly reads notation" repair (and, less often,
 the length repair) makes notation-dense answers less accurate. Our targets include those repairs, and

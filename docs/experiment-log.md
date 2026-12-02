@@ -618,3 +618,11 @@ Blind pair judgement of the 8 answers where MTP differed from the baseline (`dat
 validated): **fidelity identical on all 8** (best = tie on every passage); the pairs differ in wording only ("two to the t prime" vs
 "2 to the t prime", "the same double integral" vs the full expression repeated; naturalness at most one point apart). The wording
 changes #25618 predicts are neutral for this task here; 8 pairs show no loss, not that none could occur.
+
+## 2026-12-02: Gemma-4-E2B-it fine-tuned (round 5 recipe)
+
+`rnmath-e2b` (a100-large, `config/train-e2b.toml`, batch 2 x 8, lr 1e-4, 1 epoch, 1,905 steps at ~6.7 s, ~3 h 35 min plus ~35 min of
+pre-pass and upload, ~$10): trainable 24,158,208 params, train loss **0.367**, held-out loss **0.1962**, peak 41.6 GiB allocated.
+Losses by size (train / held-out): E2B 0.367 / 0.196, E4B 0.312 / 0.172, 26B-A4B 0.266 / 0.153. Merge 16 s, BF16 GGUF 9.27 GB, Q8_0 4.95 GB
+(stock E2B Q8_0 4.97 GB); embedded chat template identical to the stock E2B GGUF's. Gates of tuned and stock E2B on the 300 meaning
+passages and the anchored meaning check follow.

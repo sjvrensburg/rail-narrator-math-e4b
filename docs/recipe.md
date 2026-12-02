@@ -112,7 +112,8 @@ The same recipe run on three sizes (`config/train-e2b.toml`, `train-round5.toml`
 | E4B | 22-27% | 8-10% | 5.3 GB (10%) |
 | 26B-A4B | 8% | 3% | 16.8 GB (3%) |
 
-Held-out loss falls with size (0.196, 0.172, 0.153). The 26B needs LoRA on the fused experts and its chat template's empty thought channel
+`config/models.toml` holds everything that differs per variant (base repo and revision, config, HF flavour, trainable-parameter count, mmproj,
+calibration text, GGUF names, sizes); a re-run on another variant copies a block. Held-out loss falls with size (0.196, 0.172, 0.153). The 26B needs LoRA on the fused experts and its chat template's empty thought channel
 handled in `train_vlm.encode`; its imatrix calibration text must be rendered with its own template. Quantise with an importance matrix: no
 measurable loss at any size. MTP drafters (`-it-assistant`) give 1.2-1.5x for a single stream and nothing at 4+ concurrent requests; bulk work gains
 more from concurrency (4 requests = 1.8x). Running the whole app locally (layout, OCR, TTS) may be out of reach for many users.

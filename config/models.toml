@@ -1,0 +1,58 @@
+# One profile per Gemma 4 variant: everything that differs between sizes. To re-run the recipe on another
+# variant, copy a block, change these values, and follow docs/recipe.md. Read in shell with
+# `.venv/bin/python scripts/model_profile.py NAME KEY` (e.g. `... e4b base_rev`).
+# The request contract (math-interpret/7), the data and the LoRA targets are the same for all.
+
+[e2b]
+base_repo = "google/gemma-4-E2B-it"
+base_rev = "4adf15748de9e1a0097b6274cee9c15836c41c37"
+base_dir = "artifacts/base/gemma-4-E2B-it"
+train_config = "config/train-e2b.toml"
+hf_flavor = "a100-large"            # ~3.6 h, ~$10
+batch = "2 x 8"
+trainable_params = 24158208
+adapter_repo = "stefanj0/rnmath-e2b-adapter"
+mmproj = "~/models/gemma4-e2b/mmproj-BF16.gguf"      # stock, valid: the LoRA touches the text decoder only
+calib = "artifacts/quant/calib-r5.txt"               # rendered with this model's chat template
+imatrix_chunks = 100
+gguf_stem = "gemma-4-E2B-rnmath"
+sizes_gb = { q8_0 = 4.95, q4_k_m = 3.42 }
+held_out_loss = 0.196
+wrong_tuned = "11-12%"
+notes = "Stock model fails the form gate (91.3%); tuning fixes it."
+
+[e4b]
+base_repo = "google/gemma-4-E4B-it"
+base_rev = "ee0ef6023621cff504d758262d4e04895a5af4a2"
+base_dir = "artifacts/base/gemma-4-E4B-it"
+train_config = "config/train-round5.toml"
+hf_flavor = "a100-large"            # ~4.5 h, ~$11
+batch = "2 x 8"
+trainable_params = 34881536
+adapter_repo = "stefanj0/rnmath-round5-adapter"
+mmproj = "~/models/gemma4-e4b/mmproj-gemma-4-E4B-it-BF16.gguf"
+calib = "artifacts/quant/calib-r5.txt"
+imatrix_chunks = 100
+gguf_stem = "gemma-4-E4B-it-rnmath-r5"
+sizes_gb = { q8_0 = 7.97, q4_k_m = 5.30 }
+held_out_loss = 0.172
+wrong_tuned = "8-10%"
+notes = "The default release."
+
+[26b-a4b]
+base_repo = "google/gemma-4-26B-A4B-it"
+base_rev = "4d7ae4984b7db7de8f8457170b3f1a419ee76d52"
+base_dir = "artifacts/base/gemma-4-26B-A4B-it"
+train_config = "config/train-26b.toml"
+hf_flavor = "h200"                  # ~$30-35
+batch = "1 x 16"
+trainable_params = 494376960        # includes LoRA on the fused experts (extra_allowed_regex in the config)
+adapter_repo = "stefanj0/rnmath-26b-adapter"
+mmproj = "~/models/gemma4-26b-a4b/mmproj-BF16.gguf"
+calib = "artifacts/quant/calib-r5-26b.txt"          # this model's template ends the generation prompt with an empty thought channel
+imatrix_chunks = 100
+gguf_stem = "gemma-4-26B-A4B-rnmath"
+sizes_gb = { q8_0 = 26.9, q4_k_m = 16.8 }
+held_out_loss = 0.153
+wrong_tuned = "3%"
+notes = "train_vlm.encode handles the empty-thought-channel template; render calibration text with the model's own template (PPL guard in quant_size.sh)."

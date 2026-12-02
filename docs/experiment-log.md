@@ -690,3 +690,12 @@ importance matrix costs nothing measurable at any size. Recommendation: **E2B Q4
 as the default, **26B-A4B Q4_K_M (16.8 GB)** where 16+ GB are free and accuracy matters most (level with DeepSeek, ~26 tok/s here). Caveat:
 the narrator also needs layout analysis, OCR and TTS, so running the whole app locally may be out of reach for many users; the models are
 meant to be published on Hugging Face (Gemma 4 licence terms apply to the derivatives; corpus CC BY / CC BY-SA).
+
+## 2026-12-02: housekeeping (plan step 6.4)
+
+Operator's decisions: keep the HF bundle repo (`stefanj0/rnmath-round5-bundle`); delete old checkpoints; one model profile; release adapters and GGUFs of
+all three sizes under `stefanj0`, no datasets, recipe included. Deleted under `artifacts/` (about 257 GB): adapters of round 1, 2, 3, think1
+and all smoke runs, merged trees of those and of the 26B smoke, GGUFs of round 1, 2, 3, think1 and the 26B smoke, the `.partial-bad` file.
+Kept: adapters and GGUFs (BF16, Q8_0, Q4_K_M) of round 5, E2B and 26B, their merged trees, the bases, `app-tool` (and `app-tool.prev`), the
+bundle in `artifacts/hfjob`. Scripts for old rounds (`after_round2.sh`, `round3_v6.sh`) now point at deleted files and are history only.
+Model specifics are in `config/models.toml` (read with `scripts/model_profile.py NAME KEY`). Private HF repos of old rounds were not touched.

@@ -699,3 +699,10 @@ and all smoke runs, merged trees of those and of the 26B smoke, GGUFs of round 1
 Kept: adapters and GGUFs (BF16, Q8_0, Q4_K_M) of round 5, E2B and 26B, their merged trees, the bases, `app-tool` (and `app-tool.prev`), the
 bundle in `artifacts/hfjob`. Scripts for old rounds (`after_round2.sh`, `round3_v6.sh`) now point at deleted files and are history only.
 Model specifics are in `config/models.toml` (read with `scripts/model_profile.py NAME KEY`). Private HF repos of old rounds were not touched.
+
+## 2026-12-03: released and cleaned up on the Hub
+
+Public (Apache-2.0): `stefanj0/rail-narrator-math-{e2b,e4b,26b-a4b}` (LoRA adapters) and `...-GGUF` (Q4_K_M, Q8_0, mmproj), each with a card (exact
+`math-interpret/7` request, results, limits, provenance) and `RECIPE.md`; GitHub repo made public. No datasets published. Deleted at the operator's
+request: the private `rnmath-{think1,round5,26b-smoke,e2b-smoke,26b,e2b}-adapter` repos and `rnmath-think1-bundle`. Kept: the private
+`rnmath-round5-bundle` dataset (the training rows + images). `config/models.toml` `adapter_repo` now names the public repos. Local adapters are kept.

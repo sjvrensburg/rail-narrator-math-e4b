@@ -35,9 +35,11 @@ def main() -> None:
     ap.add_argument("targets", type=Path)
     ap.add_argument("--out", type=Path, default=OUT / "targets-round5.jsonl")
     ap.add_argument("--seed", type=int, default=2026)
+    ap.add_argument("--no-notes", action="store_true",
+                    help="plain rows only (math-interpret/8: the /7 thinking notes are not for these answers)")
     args = ap.parse_args()
     notes = {}
-    for p in NOTES:
+    for p in [] if args.no_notes else NOTES:
         for r in _read(p):
             if r.get("thinking_note"):
                 notes[r["id"]] = r

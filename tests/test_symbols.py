@@ -25,3 +25,11 @@ def test_symbols_not_in_the_passage_may_go():
 
 def test_one_symbol_is_not_enough_to_judge():
     assert symbol_loss_problem("d sub alpha is a length.", "It is a length.", PASSAGE) is None
+
+
+def test_counting_index_may_go_but_not_the_symbol():
+    """math-interpret/8: "x sub t" said "x" keeps the symbol; saying neither loses it."""
+    passage = "x_t and y_t are the series, and x_t = a y_t"
+    first = "x sub t and y sub t are the series."
+    assert symbol_loss_problem(first, "The series x and y are related.", passage) is None
+    assert symbol_loss_problem(first, "The two series are related.", passage)

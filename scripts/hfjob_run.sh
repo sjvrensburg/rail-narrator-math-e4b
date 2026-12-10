@@ -6,7 +6,7 @@
 set -euo pipefail
 export HF_HUB_DISABLE_PROGRESS_BARS=1 TQDM_MININTERVAL=60 TRANSFORMERS_VERBOSITY=warning PIP_PROGRESS_BAR=off
 nvidia-smi --query-gpu=name,memory.total --format=csv
-pip install -q --no-cache-dir "unsloth==2026.10.3" "transformers==5.17.0" "peft==0.21.0" \
+pip install -q --no-cache-dir "unsloth==2026.10.3" "unsloth_zoo==2026.11.13" "transformers==5.17.0" "peft==0.21.0" \
   "accelerate==1.15.0" "trl==1.13.0" pillow "huggingface_hub>=1.0"
 mkdir -p /work && cd /work
 # One archive for the images and the rows (thousands of single files download slowly).

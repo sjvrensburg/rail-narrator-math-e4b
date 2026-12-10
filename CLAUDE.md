@@ -5,15 +5,15 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 ## Working rules
 
 - **Purpose.** Replace rail-narrator's frontier-API maths interpretation (default `MathMode.Interpret`)
-  with a local LoRA on Gemma-4-E4B-it. The app's prompt (`math-interpret/7`, `MathInterpreter.cs`; rail-narrator
-  `215f4ea`, v0.1.13) is the contract. Follow it; do not change the task to suit the model.
+  with a local LoRA on Gemma-4-E4B-it. The app's prompt (`math-interpret/8`, `MathInterpreter.cs`; rail-narrator
+  `fe51b89`, v0.1.18) is the contract. Follow it; do not change the task to suit the model.
 - **Prompt sync.** `src/rnmath/prompt.py` is ported from `MathInterpreter.cs`. If the C# changes, update
   the Python, bump `VERSION` on both sides, and run `pytest`. `tests/test_prompt_sync.py` must pass.
   The app's validator is pinned too: `rnmath.app_check` uses `artifacts/app-tool/` (a build of
   rail-narrator's `tools/RailNarrator.InterpretExport`, commit in `SOURCE.txt`) before the copy on PATH.
   When the app's prompt or validator moves, rebuild it there and re-judge stored answers
   (`scripts/rejudge.py`, `--teacher-logs` for teacher logs); results judged by different validator
-  versions are not comparable. The pinned build is `215f4ea` (`/7`: `check` reports `speakable` and reads `formulas`).
+  versions are not comparable. The pinned build is `fe51b89` (`/8`; `/7` build kept in `artifacts/app-tool.v7`; `check` reports `speakable`, reads `formulas`).
 - **Exports are the source of inputs.** Requests come from `rail-narrator/tools/RailNarrator.InterpretExport`,
   which reuses the app's own planner and crops. Do not re-implement cropping here.
 - **Teacher is DeepSeek (operator's decision).** Keys come only through `obsidian-keys run DEEPSEEK_API_KEY --`.
@@ -42,11 +42,12 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
   caporin and francq papers have unknown licenses and stay out (operator's decision, 2026-11-29);
   their data sits in `data/out/excluded-unlicensed/` for reference only.
 - **Split by document.** Eval passages come from documents not in training. Use the `split` field in the manifest.
-- **The gate no longer separates models** under `/7` (stock 97.7%, round 5 99.9%; threshold 90%).
+- **The gate separates models again under `/8`** (first answer passes: stock 82%, round 5 95%, round 6 97%; the app would speak 96% / 100% / 99.7%; threshold 90%). Under `/7` it did not.
 - **Meaning is not checked by the gate.** Use `eval/meaning_check.py` (blind judges, one scratch folder each,
   compare systems inside one run only) and read a sample of targets and held-out replies by hand.
-- **Shipped model (2026-12-02):** round 5, thinking off, Q4_K_M with an imatrix on training conversations
-  (`scripts/quant_r5.sh`); thinking on gave no gain. Details and the 26B probe: `docs/experiment-log.md`, `README.md`.
+- **Shipped E4B (2026-12-10, operator's choice):** round 6 (`/8` contract), thinking off, Q4_K_M with an imatrix on training conversations
+  (`scripts/after_r6.sh`). Round 6 is shorter and more natural than round 5 but a little less accurate (9% vs 6% wrong, p = 0.07; the 26B for `/8` is in training).
+  Round 5 (`/7`) was the E4B before; thinking on gave no gain. Judge `/8` answers with `eval/meaning_judge_v8.md`; HF Jobs need `--timeout`. Details and the 26B probe: `docs/experiment-log.md`, `README.md`.
 
 ## Commands
 

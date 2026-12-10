@@ -88,7 +88,7 @@ def cmd_prepare(args) -> None:
     run.mkdir(parents=True, exist_ok=True)
     key = {}
     per = math.ceil(len(ids) / args.batches)
-    template = JUDGE.read_text(encoding="utf-8")
+    template = args.judge.read_text(encoding="utf-8")
     if args.extra:
         # extra instructions (e.g. a per-passage question) go before the output format
         template = template.replace("\nWrite results to", "\n" + args.extra.read_text(encoding="utf-8")
@@ -194,6 +194,7 @@ def main() -> None:
     p.add_argument("--seed", type=int, default=7)
     p.add_argument("--ids", type=Path, default=None, help="passage ids (default: eval/meaning300-ids.txt)")
     p.add_argument("--extra", type=Path, default=None, help="extra judge instructions to insert")
+    p.add_argument("--judge", type=Path, default=JUDGE, help="judge instructions (eval/meaning_judge_v8.md for math-interpret/8)")
     p.add_argument("--root", type=Path, default=ROOT / "data/out/corpus-v7",
                    help="the export the ids come from (data/out/corpus for meaning300-ids-v6.txt)")
     d = sub.add_parser("ids", help="draw the fixed passage set from an export")

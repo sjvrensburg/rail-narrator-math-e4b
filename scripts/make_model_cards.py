@@ -20,12 +20,33 @@ NS = "stefanj0"
 APP = "[rail-narrator](https://sjvrensburg.github.io/rail-narrator/)"
 CODE = "https://github.com/sjvrensburg/rail-narrator-math-e4b"
 PROFILES = tomllib.loads((ROOT / "config/models.toml").read_text())
+E4B_NOTE = """## Compared with the previous release (round 5, `math-interpret/7`)
+
+This is **round 6, trained for `math-interpret/8`**, the maths prompt of rail-narrator v0.1.18 (a casual listener with the page at hand: indices that
+only count are left out, a symbol's name is said once, answers no longer than half as long again as reading the notation). The earlier release, trained for
+`math-interpret/7`, stays available at the tag `v7-round5` of both repos. In one blind run on the same 298 held-out passages:
+
+| | wrong | omits | natural (1-3) | too long |
+|---|---|---|---|---|
+| untuned Gemma-4-E4B-it | 19% | 30% | 2.30 | 6% |
+| round 5 (`/7`), read against the `/8` rules | 6% | 4% | 2.22 | 12% |
+| **round 6 (this release)** | **9%** | 16% | **2.58** | **4%** |
+| DeepSeek (the teacher) | 4% | 18% | 2.77 | 3% |
+
+Round 6 reads as the new prompt asks (as short as the teacher, more natural than round 5) at a small cost in accuracy: wrong readings are 9% against
+6% for round 5 (not significant at this size, p = 0.07) and 4% for the teacher (p = 0.011). Its extra errors are mostly what the prompt invites:
+an index treated as counting that was part of the name, a matrix described by its shape with its entries lost, a loose paraphrase with an invented
+meaning. The model's form is accepted by the app's checker on its first answer for 97.2% of 3,304 held-out passages (untuned: 82.3% on 300).
+Round 5 is the safer choice when accuracy matters more than a listenable narration.
+"""
+
 EXTRA = {  # per size: stock-wrong, form gate stock/tuned, adapter dir, GGUF files, repo slug, human name, speed note
     "e2b": dict(slug="e2b", human="Gemma-4-E2B-it", stock="41%", gate="91.3% / 100%", adapter="adapter-e2b",
                 q8="gemma-4-E2B-rnmath-Q8_0.gguf", q4="gemma-4-E2B-rnmath-Q4_K_M-imat.gguf", q4wrong="13%",
                 speed="", mm="mmproj-gemma-4-E2B-it-BF16.gguf"),
-    "e4b": dict(slug="e4b", human="Gemma-4-E4B-it", stock="22-27%", gate="97.7% / 99.9%", adapter="adapter-round5",
-                q8="gemma-4-E4B-it-rnmath-r5-Q8_0.gguf", q4="gemma-4-E4B-it-rnmath-r5-Q4_K_M-imat.gguf", q4wrong="10%",
+    "e4b": dict(slug="e4b", human="Gemma-4-E4B-it", stock="19%", gate="82.3% / 97.2%", adapter="adapter-round6",
+                q8="gemma-4-E4B-it-rnmath-r6-Q8_0.gguf", q4="gemma-4-E4B-it-rnmath-r6-Q4_K_M-imat.gguf", q4wrong="9%",
+                note=E4B_NOTE,
                 speed="On CPU alone (Q4_K_M, one request) about 18.5 tokens/s, 23.3 with the MTP drafter.",
                 mm="mmproj-gemma-4-E4B-it-BF16.gguf"),
     "26b-a4b": dict(slug="26b-a4b", human="Gemma-4-26B-A4B-it", stock="8%", gate="97.2% / 100%", adapter="adapter-26b",
@@ -45,7 +66,7 @@ LIC = """## Licence and provenance
 
 LIMITS = """## Limits
 
-- Meaning was judged blind by language-model judges, one judge per passage, on 300 passages from 30 held-out arXiv papers. Numbers move
+- Meaning was judged blind by language-model judges, one judge per passage, on about 300 passages from 30 held-out arXiv papers. Numbers move
   3-6 points between judge runs, so compare systems only inside one run. Other fields and other typesetting may differ.
 - Remaining errors are mostly notation: a subscript read as a product, an exponent lost (1/2^L as "one over two L"), convergence arrows,
   occasional inventions. Treat the narration as a reading aid, not a proof-checked transcript.
@@ -97,8 +118,8 @@ If the app's checker refuses an answer, it sends one repair turn quoting the pro
 def table(p: dict, e: dict) -> str:
     return f"""| | untuned | this fine-tune |
 |---|---|---|
-| wrong reading (300 held-out passages) | {e['stock']} | {p['wrong_tuned']} (Q4_K_M: {e['q4wrong']}) |
-| app validator accepts (form gate) | {e['gate'].split(' / ')[0]} | {e['gate'].split(' / ')[1]} |
+| wrong reading (blind judges, held-out passages) | {e['stock']} | {e['q4wrong']} (Q4_K_M) |
+| app validator accepts the first answer | {e['gate'].split(' / ')[0]} | {e['gate'].split(' / ')[1]} |
 | held-out loss | | {p['held_out_loss']} |
 
 For reference, the teacher (DeepSeek) is wrong on 2-4% of the same passages. Quantising to Q4_K_M with an importance matrix lost nothing we could measure.
@@ -123,6 +144,7 @@ stays valid.
 {table(p, e)}
 Merged GGUF files (Q8_0 and Q4_K_M): `{NS}/rail-narrator-math-{e['slug']}-GGUF`.
 
+{e.get('note', '')}
 {request_section()}
 {LIMITS}
 {LIC.format(repo=p['base_repo'])}
@@ -159,6 +181,7 @@ llama-server --model {e['q4']} --mmproj {e['mm']} --jinja -ngl 99 --flash-attn o
 Serve one model per GPU; four parallel requests give most of the throughput (more only adds latency). Send the request below to the
 OpenAI-compatible endpoint with the crops as base64 `image_url` parts before the text. Thinking off.
 
+{e.get('note', '')}
 {request_section()}
 {LIMITS}
 {LIC.format(repo=p['base_repo'])}See `RECIPE.md` and {CODE} for how it was made.
@@ -166,10 +189,17 @@ OpenAI-compatible endpoint with the crops as base64 `image_url` parts before the
 
 
 def main() -> None:
+    global OUT
+    args = sys.argv[1:]
+    only = args[args.index("--only") + 1].split(",") if "--only" in args else list(EXTRA)
+    if "--out" in args:
+        OUT = Path(args[args.index("--out") + 1])
     if OUT.exists():
         raise SystemExit(f"{OUT} exists: move it away first")
     recipe = (ROOT / "docs/recipe.md").read_text(encoding="utf-8")
     for name, e in EXTRA.items():
+        if name not in only:
+            continue
         p = PROFILES[name]
         a = OUT / f"rail-narrator-math-{e['slug']}"
         g = OUT / f"rail-narrator-math-{e['slug']}-GGUF"

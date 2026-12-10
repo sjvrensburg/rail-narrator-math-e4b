@@ -4,9 +4,28 @@ A LoRA fine-tune of **Gemma-4-E4B-it** that replaces rail-narrator's frontier-AP
 interpretation (the app's default mode, `MathMode.Interpret`). Input: the page crop of a
 passage, its garbled text layer, optional formula-model LaTeX, and the text around it. Output: the
 plain sentences a narrator would say in its place. The contract is the app's own prompt
-(`math-interpret/7`, `rail-narrator/src/RailNarrator.Inference/MathInterpreter.cs`) and its validator.
+(`math-interpret/8`, `rail-narrator/src/RailNarrator.Inference/MathInterpreter.cs`) and its validator.
 
-## Status (2026-12-02)
+## Status (2026-12-10): retrained for `math-interpret/8`
+
+rail-narrator v0.1.18 changed the maths prompt to `math-interpret/8` (a casual listener with the page at hand: leave out counting
+subscripts and sum limits, keep a symbol's name once, at most 1.5x a reading of the notation). **Round 6 (E4B, Q4_K_M 5.3 GB) is the
+E4B for `/8`**: trained from the base on 30,495 DeepSeek rows (`/8` prompt, same recipe as round 5, 5 h 37 min on an A100). On 3,304 held-out
+passages the app's validator passes its first answer 97.2% of the time (the app would speak 99.7%); stock E4B passes 82.3% (96.3%) on the 300
+meaning passages. Blind meaning check (298 passages, 4 judges, `eval/meaning_judge_v8.md`):
+
+| | wrong | omits | natural (1-3) | too long | words vs teacher |
+|---|---|---|---|---|---|
+| stock E4B | 19% | 30% | 2.30 | 6% | 1.04 |
+| round 5 (`/7` model) | 6% | 4% | 2.22 | 12% | 1.11 |
+| **round 6** | **9%** | 16% | **2.58** | **4%** | 1.00 |
+| DeepSeek (teacher) | 4% | 18% | 2.77 | 3% | 1.00 |
+
+Round 6 reads as the new contract asks (as short as the teacher, more natural than round 5) at a small accuracy cost (r5 vs r6 wrong, p = 0.07;
+r6 vs DeepSeek p = 0.011): `/8` asks a small model to paraphrase and abbreviate. A 26B-A4B run for `/8` is in training. Nothing for `/8` is
+published yet; the public repos still hold the `/7` models. The section below is the `/7` state (2026-12-02).
+
+## Status (2026-12-02, `/7`)
 
 **Round 5 is the model to ship: Q4_K_M, thinking off.** Trained from the base on 30,479 teacher rows
 (DeepSeek) under the `/7` contract. Numbers are on 300 held-out passages from documents the training

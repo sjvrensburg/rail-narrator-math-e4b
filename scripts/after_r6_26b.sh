@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Round 6 (math-interpret/8), 26B-A4B, after its HF job: fetch the adapter, merge (PEFT, fused-expert layout), BF16 + Q8_0 GGUF,
 # imatrix on /8 training conversations rendered with the 26B template (from the Q8_0 file: BF16 misbehaves on this GPU for the 26B,
-# PPL guard < 30), Q4_K_M, then gate on the 300 meaning passages: r6-26b Q4_K_M and stock 26B Q8_0, one server at a time.
+# PPL guard < 30; on the /8 text it is ~23 for every model, the stock 26B is far higher, see the experiment log), Q4_K_M, then gate on the 300 meaning passages: r6-26b Q4_K_M and stock 26B Q8_0, one server at a time.
 # Services down for the run, restored on exit. Needs the operator's go-ahead (granted for the 2026-12-10 session).
 set -uo pipefail
 cd "$(dirname "$0")/.."
@@ -13,21 +13,25 @@ MM=$HOME/models/gemma4-26b-a4b/mmproj-BF16.gguf; STOCK=$HOME/models/gemma4-26b-a
 LL=$HOME/src/llama.cpp/build-vulkan/bin
 L=data/out/gate/v8-26b.run.log; say() { echo "$(date +%T) $*" | tee -a "$L"; }
 port_pid() { ss -ltnp | grep ":$1 " | grep -oE 'pid=[0-9]+' | cut -d= -f2; }
-mkdir -p "$AD"; ~/.local/bin/obsidian-keys run HF_TOKEN -- hf download "$REPO" --local-dir "$AD" || { say "fetch failed"; exit 1; }
+[ -f "$AD/adapter_model.safetensors" ] || { mkdir -p "$AD"; ~/.local/bin/obsidian-keys run HF_TOKEN -- hf download "$REPO" --local-dir "$AD" || { say "fetch failed"; exit 1; }; }
 bash ~/Projects/caveowl/takedown_servers.sh >> "$L" 2>&1 || { say "takedown failed"; exit 1; }
 bash scripts/memlog.sh artifacts/memlog-r6-26b.txt & MEM=$!
 trap 'kill $MEM 2>/dev/null; pid=$(port_pid 8301); [ -n "$pid" ] && kill $pid; sleep 3; CHECK_GPU=0 bash ~/Projects/caveowl/restore_servers.sh >> "$L" 2>&1; say "services restored"' EXIT
+if [ ! -f "$Q8" ]; then
 say "merge"
 .venv/bin/python scripts/merge_lora.py --base "$BASE" --adapter "$AD" --out "$MERGED" >> artifacts/merge-26b-r6.log 2>&1 || { say "merge failed"; exit 1; }
 say "convert"
 .venv/bin/python ~/src/llama.cpp/convert_hf_to_gguf.py "$MERGED" --outtype bf16 --outfile "$BF16" >> artifacts/merge-26b-r6.log 2>&1 || { say "convert failed"; exit 1; }
 "$LL/llama-quantize" "$BF16" "$Q8" Q8_0 > artifacts/quant/quantize-26b-r6-q8.log 2>&1 || { say "q8 failed"; exit 1; }
 say "gguf ready: $(stat -c %s "$Q8") bytes Q8_0"
+fi
+if [ ! -f "$IMAT" ]; then
 .venv/bin/python scripts/make_calib.py data/out/targets-round6.jsonl "$CAL" 1300 "$BASE" || { say "calib failed"; exit 1; }
 "$LL/llama-imatrix" -m "$Q8" -f "$CAL" -o "$IMAT" -ngl 99 -c 2048 --chunks 100 > artifacts/quant/imatrix-26b-r6.log 2>&1 || { say "imatrix failed"; exit 1; }
+fi
 ppl=$(grep -oE "Final estimate: PPL = [0-9.]+" artifacts/quant/imatrix-26b-r6.log | grep -oE "[0-9.]+$"); say "calibration PPL ${ppl:-unknown}"
 awk -v p="${ppl:-999}" 'BEGIN { exit !(p < 30) }' || { say "PPL too high; not quantising"; exit 1; }
-"$LL/llama-quantize" --imatrix "$IMAT" "$Q8" "$Q4" Q4_K_M > artifacts/quant/quantize-26b-r6-q4km.log 2>&1 || { say "q4 failed"; exit 1; }
+"$LL/llama-quantize" --imatrix "$IMAT" "$BF16" "$Q4" Q4_K_M > artifacts/quant/quantize-26b-r6-q4km.log 2>&1 || { say "q4 failed"; exit 1; }
 say "quantize ok: $(stat -c %s "$Q4") bytes"
 gate() {  # GGUF NAME
   MMPROJ="$MM" setsid nohup scripts/serve_e4b.sh "$1" 8301 > "artifacts/serve-v8-$2.log" 2>&1 &

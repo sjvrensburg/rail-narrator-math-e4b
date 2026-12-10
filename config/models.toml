@@ -1,7 +1,7 @@
 # One profile per Gemma 4 variant: everything that differs between sizes. To re-run the recipe on another
 # variant, copy a block, change these values, and follow docs/recipe.md. Read in shell with
 # `.venv/bin/python scripts/model_profile.py NAME KEY` (e.g. `... e4b base_rev`).
-# The request contract (math-interpret/8 for e4b round 6; e2b and 26b-a4b below are still the /7 round 5 values), the data and the LoRA targets are the same for all.
+# The request contract (math-interpret/8 for e4b round 6; e2b below is still the /7 round 5 values), the data and the LoRA targets are the same for all.
 
 [e2b]
 base_repo = "google/gemma-4-E2B-it"
@@ -43,16 +43,16 @@ notes = "The default release for math-interpret/8 (round 6). Public repos still 
 base_repo = "google/gemma-4-26B-A4B-it"
 base_rev = "4d7ae4984b7db7de8f8457170b3f1a419ee76d52"
 base_dir = "artifacts/base/gemma-4-26B-A4B-it"
-train_config = "config/train-26b.toml"
+train_config = "config/train-26b-round6.toml      # math-interpret/8 (round 5 /7: config/train-26b.toml)"
 hf_flavor = "h200"                  # ~$30-35
 batch = "1 x 16"
 trainable_params = 494376960        # includes LoRA on the fused experts (extra_allowed_regex in the config)
 adapter_repo = "stefanj0/rail-narrator-math-26b-a4b"
 mmproj = "~/models/gemma4-26b-a4b/mmproj-BF16.gguf"
-calib = "artifacts/quant/calib-r5-26b.txt"          # this model's template ends the generation prompt with an empty thought channel
+calib = "artifacts/quant/calib-r6-26b.txt"          # this model's template ends the generation prompt with an empty thought channel
 imatrix_chunks = 100
-gguf_stem = "gemma-4-26B-A4B-rnmath"
-sizes_gb = { q8_0 = 26.9, q4_k_m = 16.8 }
-held_out_loss = 0.153
-wrong_tuned = "3%"
-notes = "train_vlm.encode handles the empty-thought-channel template; render calibration text with the model's own template (PPL guard in quant_size.sh)."
+gguf_stem = "gemma-4-26B-A4B-rnmath-r6"
+sizes_gb = { q8_0 = 26.86, q4_k_m = 16.80 }
+held_out_loss = 0.3475          # /8 targets and eval set: not comparable with round 5 (0.153, /7)
+wrong_tuned = "4%"             # blind check under /8; stock 26B 10%, E4B round 6 12%, DeepSeek 3%
+notes = "Round 6 (math-interpret/8), trained on HF Jobs h200; not uploaded. train_vlm.encode handles the empty-thought-channel template; render calibration text with the model's own template (PPL guard in quant_size.sh)."

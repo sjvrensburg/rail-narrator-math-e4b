@@ -66,9 +66,14 @@ def test_repair_request_matches():
     m = re.search(r'RepairRequest\(IReadOnlyList<string> problems\) =>\s*(.*?);\n', src, re.DOTALL)
     assert m, "RepairRequest not found"
     lit = [x.replace('\\"', '"') for x in re.findall(r'"((?:[^"\\]|\\.)*)"', m.group(1))]
-    assert len(lit) == 9 and lit[1] == " " and lit[7] == ""  # head, join, base x2, keep x3, else "", end
-    head, base, keep, end = lit[0], lit[2] + lit[3], lit[4] + lit[5] + lit[6], lit[8]
+    # head, join, base x2, keep x3, else "", marks x3, else "", end
+    assert len(lit) == 13 and lit[1] == " " and lit[7] == "" and lit[11] == ""
+    head, base, keep, marks, end = lit[0], lit[2] + lit[3], lit[4] + lit[5] + lit[6], lit[8] + lit[9] + lit[10], lit[12]
     assert prompt.repair_request(["A.", "B."]) == head + "A. B." + base + end
     mostly = prompt.MOSTLY_NOTATION_PROBLEM + " (9 of 16 words) instead of saying what it means."
     assert prompt.repair_request([mostly]) == head + mostly + base + keep + end
     assert f'MostlyNotationProblem = "{prompt.MOSTLY_NOTATION_PROBLEM}"' in src
+    marked = prompt.MARKED_SYMBOL_PROBLEM + ': "x tilde sub t"; call it by what the document calls it.'
+    assert prompt.repair_request([marked]) == head + marked + base + marks + end
+    assert prompt.repair_request([mostly, marked]) == head + mostly + " " + marked + base + keep + marks + end
+    assert f'MarkedSymbolProblem = "{prompt.MARKED_SYMBOL_PROBLEM}"' in src

@@ -4,6 +4,23 @@ What was done, in the order it has to be done, with the numbers that justify eac
 record (every run, cost and dead end) is `docs/experiment-log.md`; this is the distilled version for a re-run,
 for example on another Gemma 4 variant.
 
+## Round 6 (`math-interpret/8`): what changed since the numbered steps below
+
+The steps below were run for `math-interpret/7` (round 5). When rail-narrator moved to `/8` (v0.1.18: a casual listener with the page at hand,
+counting subscripts and sum limits left out, a symbol's name said once, at most 1.5x a reading of the notation) the same recipe was re-run,
+with these differences:
+
+- **Contract.** Pin the new build in `artifacts/app-tool` (`SOURCE.txt`), take `SYSTEM` from its `prompt` output, add the repair clause for a symbol read with
+  too many marks. `rnmath.symbols` treats a bare base letter ("x" for "x sub t") as keeping the symbol.
+- **Data.** Re-export (`corpus-v8`, Heron layout; the eval passages came out identical to `corpus-v7`). Teacher guidance `config/teacher-guidance/d-v8.md`
+  is `c-scoped.md` without the lines that told the teacher to keep `sub` and read every index. 30,496 kept rows from 217 train documents, about $26.
+  Training rows are plain first answers plus repair exchanges, no thinking notes (`scripts/make_round5_set.py --no-notes`).
+- **Training.** `config/train-round6.toml` (round 5's recipe), 1,828 steps, 5 h 37 min on an A100 (~$14). **Pass `--timeout` to `hf jobs run`**
+  (the default kills a run after about 40 minutes) and pin `unsloth_zoo==2026.11.13` (newer releases crash on Gemma-4's per-layer `head_dim`).
+- **Judging.** The form gate separates the models again under `/8`. For meaning use `eval/meaning_judge_v8.md`: the `/7` rubric counts a left-out
+  index as an omission, which `/8` asks for. Result for the E4B: 9% wrong against 6% for the `/7` model on the same passages and 4% for the teacher;
+  shorter and more natural answers (see the model card).
+
 ## 0. Fix the contract before generating anything
 
 The task is whatever the app does: its prompt (`math-interpret/7`), its request builder, its validator and its
@@ -62,7 +79,7 @@ the base, lr 1e-4 cosine, 1 epoch, loss on the reply only, 16 rows per step, Uns
 ```bash
 bash scripts/make_hf_bundle.sh artifacts/hfjob/bundle-r5 config/train-round5.toml ...   # rows + referenced images + code
 hf upload <you>/rnmath-round5-bundle artifacts/hfjob/bundle-r5 . --repo-type dataset
-hf jobs run --flavor a100-large --secrets HF_TOKEN --env BUNDLE=... --env CONFIG=config/train-round5.toml \
+hf jobs run --flavor a100-large --timeout 8h --secrets HF_TOKEN --env BUNDLE=... --env CONFIG=config/train-round5.toml \
     --env OUT_REPO=<you>/rnmath-round5-adapter -d python:3.12 bash -c '... bash /tmp/b/run.sh'   # scripts/hfjob_run.sh
 ```
 

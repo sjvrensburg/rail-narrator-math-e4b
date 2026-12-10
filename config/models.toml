@@ -1,7 +1,7 @@
 # One profile per Gemma 4 variant: everything that differs between sizes. To re-run the recipe on another
 # variant, copy a block, change these values, and follow docs/recipe.md. Read in shell with
 # `.venv/bin/python scripts/model_profile.py NAME KEY` (e.g. `... e4b base_rev`).
-# The request contract (math-interpret/7), the data and the LoRA targets are the same for all.
+# The request contract (math-interpret/8 for e4b round 6; e2b and 26b-a4b below are still the /7 round 5 values), the data and the LoRA targets are the same for all.
 
 [e2b]
 base_repo = "google/gemma-4-E2B-it"
@@ -25,19 +25,19 @@ notes = "Stock model fails the form gate (91.3%); tuning fixes it."
 base_repo = "google/gemma-4-E4B-it"
 base_rev = "ee0ef6023621cff504d758262d4e04895a5af4a2"
 base_dir = "artifacts/base/gemma-4-E4B-it"
-train_config = "config/train-round5.toml"
-hf_flavor = "a100-large"            # ~4.5 h, ~$11
+train_config = "config/train-round6.toml"      # math-interpret/8 (round 5 was /7: config/train-round5.toml)
+hf_flavor = "a100-large"            # 5 h 37 min, ~$14; pass --timeout 8h
 batch = "2 x 8"
 trainable_params = 34881536
 adapter_repo = "stefanj0/rail-narrator-math-e4b"
 mmproj = "~/models/gemma4-e4b/mmproj-gemma-4-E4B-it-BF16.gguf"
-calib = "artifacts/quant/calib-r5.txt"
+calib = "artifacts/quant/calib-r6.txt"
 imatrix_chunks = 100
-gguf_stem = "gemma-4-E4B-it-rnmath-r5"
+gguf_stem = "gemma-4-E4B-it-rnmath-r6"
 sizes_gb = { q8_0 = 7.97, q4_k_m = 5.30 }
-held_out_loss = 0.172
-wrong_tuned = "8-10%"
-notes = "The default release."
+held_out_loss = 0.396          # /8 targets and eval set: not comparable with round 5 (0.172, /7)
+wrong_tuned = "9%"             # blind check under /8; round 5 (/7 model) 6%, DeepSeek 4%
+notes = "The default release for math-interpret/8 (round 6). Public repos still hold the /7 round 5 until the operator approves an upload."
 
 [26b-a4b]
 base_repo = "google/gemma-4-26B-A4B-it"

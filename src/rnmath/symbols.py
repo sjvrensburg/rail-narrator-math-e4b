@@ -74,10 +74,14 @@ def _grounded(symbol: str, passage: str) -> bool:
 
 
 def dropped_symbols(first: str, repaired: str, passage: str) -> list[str]:
-    """Symbols the first answer named, that the passage has, and that the repair no longer names."""
+    """Symbols the first answer named, that the passage has, and that the repair no longer names.
+
+    From math-interpret/8 an index that only counts along something is left out ("x sub t" is
+    said "x"), so a symbol still counts as named when the repair says its bare base letter."""
     first_s = {s for s in spoken_symbols(first) if _grounded(s, passage)}
     kept = spoken_symbols(repaired)
-    return sorted(first_s - kept)
+    kept_bases = {k.split()[0] for k in kept}
+    return sorted(s for s in first_s - kept if s.split()[0] not in kept_bases)
 
 
 def symbol_loss_problem(first: str, repaired: str, passage: str, min_kept: float = 0.5) -> str | None:

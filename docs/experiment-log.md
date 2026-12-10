@@ -706,3 +706,65 @@ Public (Apache-2.0): `stefanj0/rail-narrator-math-{e2b,e4b,26b-a4b}` (LoRA adapt
 `math-interpret/7` request, results, limits, provenance) and `RECIPE.md`; GitHub repo made public. No datasets published. Deleted at the operator's
 request: the private `rnmath-{think1,round5,26b-smoke,e2b-smoke,26b,e2b}-adapter` repos and `rnmath-think1-bundle`. Kept: the private
 `rnmath-round5-bundle` dataset (the training rows + images). `config/models.toml` `adapter_repo` now names the public repos. Local adapters are kept.
+
+## 2026-12-09/10: round 6, retrained for `math-interpret/8` (rail-narrator fe51b89, v0.1.18)
+
+Why: the app's prompt moved to `/8` (casual listener with the page at hand; leave out counting subscripts and sum limits; keep a symbol's name
+once; at most 1.5x a reading of the notation; a symbol read with more than two marks is a style problem). Every `/7` target was off-contract.
+Operator: Heron layout, E4B only.
+
+- **Tool and contract.** The installed tool (built after fe51b89) is pinned in `artifacts/app-tool` (`/7` build moved to `app-tool.v7`).
+  `prompt.py` takes the system text from the tool's `prompt` output; `repair_request` has the new marks clause; tests 37 pass.
+  `symbols.py`: a symbol counts as kept when the repair says its bare base letter ("x" for "x sub t"), which `/8` asks for.
+- **Export** (Heron, `corpus-v8`): 34,150 passages (v7: 34,154; four equations fewer, all in train documents). The 3,304 eval passages are
+  identical to `corpus-v7` (`compare_exports.py`), so the held-out set and meaning-300 ids carry over.
+- **Teacher** (`deepseek-flash`, thinking high, `config/teacher-guidance/d-v8.md` = c-scoped minus its "keep sub" and multi-index lines, the
+  app's one repair turn). Pilot on 298 held-out passages: 296 kept, $0.19 off-peak. Full run: 30,496 kept rows from 217 train documents
+  (29,082 first answers, 1,361 repairs, 53 kept for style alone); about $26 (balance $53.48 -> about $27), roughly $0.0012 a passage at peak and
+  half that off-peak. `/8` answers: median 189 characters (v7 197), "sub" 0.7 per answer (v7 2.6).
+- **Training set** `targets-round6.jsonl` (30,495 rows, plain + repair exchanges, no thinking notes: `make_round5_set.py --no-notes`);
+  29,237 fit in 3,072 tokens. Config `train-round6.toml` (round 5's recipe). HF Jobs a100-large, 1,828 steps, 5 h 37 min (~11 s/step; round 5
+  was 8.5), about $14. Final train loss 0.38, held-out loss 0.396 (not comparable with round 5's 0.172: other targets and eval set).
+  Two false starts (~$1.50): (1) pip took a newer `unsloth_zoo` than round 5 had (released Dec 4-8) and it crashed on Gemma-4's per-layer
+  `head_dim`; `hfjob_run.sh` now pins `unsloth_zoo==2026.11.13`. (2) HF Jobs kills a job after its default run time: **always pass
+  `--timeout`** (the earlier jobs had it; `docs/recipe.md` now shows it).
+- **Merge and quant** (`after_r6.sh`): BF16, Q8_0 (7.97 GB), importance matrix on `/8` training conversations, Q4_K_M 5.30 GB.
+- **Form gate under `/8`** (the app's validator + prompt rules): it separates the models now.
+
+| model | passages | first answer passes | app would speak |
+|---|---|---|---|
+| stock E4B Q8_0 | 300 | 82.3% | 96.3% |
+| round 5 Q4_K_M (the `/7` model) | 300 | 95.3% | 100% |
+| round 6 Q8_0 | 300 | 97.3% | 100% |
+| round 6 Q4_K_M | 3,304 | 97.2% | 99.7% (31 kept for style, 3 rule readings) |
+
+- **Blind meaning check** (`data/out/meaning/v8-r6`, 298 passages, four judges, one per batch, rubric `eval/meaning_judge_v8.md`: the `/7`
+  rubric counted a left-out index as an omission, which contradicts `/8`; DeepSeek has no answer for 2 of the 300 ids, so those are out):
+
+| | correct | minor | wrong | omits | pads | natural | long | words vs DeepSeek |
+|---|---|---|---|---|---|---|---|---|
+| stock | 41% | 40% | 19% | 30% | 22% | 2.30 | 6% | 1.04 |
+| round 5 | 80% | 14% | 6% | 4% | 2% | 2.22 | 12% | 1.11 |
+| round 6 | 58% | 33% | 9% | 16% | 14% | 2.58 | 4% | 1.00 |
+| DeepSeek | 64% | 31% | 4% | 18% | 18% | 2.77 | 3% | 1.00 |
+
+  Paired "wrong": r5 vs r6 10 vs 21 (p = 0.071), r6 vs DeepSeek 26 vs 10 (p = 0.011), stock vs r6 46 vs 16 (p < 0.001). Judges' "best on meaning":
+  tie 129, DeepSeek 66, r5 62, r6 23, stock 18. Wrong counts per judge batch disagree by up to 2x (r6: 10, 6, 5, 7).
+  **Reading:** round 6 writes what `/8` asks for (as short and natural as the teacher, 4% long against r5's 12%) and is far better than stock, but its
+  meaning is not better than round 5's and may be worse (9% wrong vs 6%, p = 0.07), and clearly worse than DeepSeek's. Its extra errors are mostly
+  what `/8` invites: an index treated as counting that was part of the name ("d_H(K'_n, L')" read "K and L", a tautology), a matrix described by
+  its shape with its entries lost, "the entire real line" for [-inf, inf]. Round 5 reads more out and so omits less (4% vs 16%; DeepSeek omits 18%
+  under this rubric, so omission rate mostly measures how much the rubric tolerates summarising). Not decided: which of the two to ship.
+
+**Round 6 error analysis** (no new spend; the 28 passages judged "wrong" for round 6, the judges' stated reasons, read by hand):
+about 10 are plain misreads of notation (U hat read "U tilde", a reversed relation, a club symbol as a star, a garbled fraction, a wrong time
+difference), about 10 are invented or loose paraphrase where the model described the form and added a meaning the passage does not state
+("oracle", "online estimate", "estimate of the true conditional distribution", "beta star times the log of x"), about 7 are `/8` doing what it
+asks (a power, phi one, or an n and a zero dropped, one making the Hausdorff sentence a tautology). Not the repair turn: 1 of the 28 had a repaired
+answer (6 of 298 are repaired). Not the length alone: round 6 uses 0.94x round 5's words overall and 0.82x on the passages where only round 6
+was wrong. The excess is spread evenly: short passages (<= 20 tokens) 4.8% / 7.6% / 3.8% wrong for round 5 / round 6 / DeepSeek, longer ones
+6.2% / 10.4% / 4.1%. Three of four judge batches put round 6 above round 5 in wrong counts (10 v 5, 6 v 3, 7 v 2; one reverse, 5 v 7).
+**Reading:** round 6's accuracy is about where earlier E4B rounds were against the teacher (8-10% vs 2-4%); `/8` asks a small model to
+paraphrase and abbreviate, which it does less safely than reading notation out (round 5 did that, and is still as accurate as before under `/8`).
+So `/8` trades some accuracy for a more listenable answer (naturalness 2.58 vs 2.22, too long 4% vs 12%). The 26B size (3% wrong under `/7`) is the
+tested way to close the gap; not run for `/8`.

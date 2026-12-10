@@ -22,7 +22,7 @@ meaning passages. Blind meaning check (298 passages, 4 judges, `eval/meaning_jud
 | DeepSeek (teacher) | 4% | 18% | 2.77 | 3% | 1.00 |
 
 Round 6 reads as the new contract asks (as short as the teacher, more natural than round 5) at a small accuracy cost (r5 vs r6 wrong, p = 0.07;
-r6 vs DeepSeek p = 0.011): `/8` asks a small model to paraphrase and abbreviate. A 26B-A4B run for `/8` is in training. Nothing for `/8` is
+r6 vs DeepSeek p = 0.011): `/8` asks a small model to paraphrase and abbreviate. The 26B-A4B for `/8` is trained: 4% wrong, level with DeepSeek (3%, p = 0.45), 99.7% spoken by the form gate (blind run on 298 passages, `docs/experiment-log.md`). Nothing for `/8` beyond the E4B is
 published yet; the public repos still hold the `/7` models. The section below is the `/7` state (2026-12-02).
 
 ## Status (2026-12-02, `/7`)

@@ -768,3 +768,28 @@ was wrong. The excess is spread evenly: short passages (<= 20 tokens) 4.8% / 7.6
 paraphrase and abbreviate, which it does less safely than reading notation out (round 5 did that, and is still as accurate as before under `/8`).
 So `/8` trades some accuracy for a more listenable answer (naturalness 2.58 vs 2.22, too long 4% vs 12%). The 26B size (3% wrong under `/7`) is the
 tested way to close the gap; not run for `/8`.
+
+
+### 26B-A4B for `/8` (round 6, 2026-12-10)
+
+HF Jobs h200 (job `6b1a304d27757469b971a6f1`), `config/train-26b-round6.toml` (round 5's 26B recipe, `/8` targets), held-out loss 0.3475 (other targets than
+round 5's 0.153). `after_r6_26b.sh`: PEFT merge (fused-expert layout), BF16, Q8_0 (26.86 GB), imatrix from the Q8_0 (the BF16 misbehaves on this GPU),
+Q4_K_M from the BF16 (16.80 GB; `llama-quantize` refuses to requantize from Q8_0, which broke the first attempt). Calibration PPL on the `/8` text is
+23.4 for the tuned model; a probe on the same text: stock 26B 90.1, the `/7` 26B 38.8, round 6 26B 39.0, so the merge is as healthy as the `/7` one
+and the high value belongs to the `/8` text.
+
+Form gate (300 meaning passages, the app's validator): round 6 26B Q4_K_M first answer 98.3%, the app would speak 99.7%; stock 26B Q8_0 91.0% / 98.0%.
+
+Blind meaning check (`data/out/meaning/v8-26b`, 298 passages, four judges, `eval/meaning_judge_v8.md`; compare inside this run only):
+
+| | correct | minor | wrong | omits | pads | natural | long | words vs DeepSeek |
+|---|---|---|---|---|---|---|---|---|
+| stock 26B | 54% | 36% | 10% | 14% | 18% | 2.41 | 8% | 1.04 |
+| E4B round 6 | 58% | 29% | 12% | 8% | 7% | 2.43 | 6% | 1.00 |
+| 26B round 6 | 67% | 28% | 4% | 11% | 8% | 2.63 | 2% | 1.00 |
+| DeepSeek | 73% | 24% | 3% | 9% | 9% | 2.60 | 4% | 1.00 |
+
+Paired "wrong": 26B r6 vs stock 6 vs 22 (p = 0.004), vs E4B r6 6 vs 29 (p < 0.001), vs DeepSeek 10 vs 6 (p = 0.45, level). Judges' best: tie 160,
+DeepSeek 61, E4B r6 30, 26B r6 27, stock 20. **Reading:** the 26B closes the gap that `/8` opened for the E4B: level with the teacher on wrong
+readings, as short and more natural. (This run's E4B scores 12% wrong against 9% in the earlier run: judges differ between runs; only compare inside one.)
+Not uploaded (needs the operator's approval); card draft in `artifacts/release-r6-26b`.

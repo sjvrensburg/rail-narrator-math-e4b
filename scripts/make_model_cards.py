@@ -40,6 +40,21 @@ meaning. The model's form is accepted by the app's checker on its first answer f
 Round 5 is the safer choice when accuracy matters more than a listenable narration.
 """
 
+B26_NOTE = """## Round 6, trained for `math-interpret/8`
+
+Trained for the maths prompt of rail-narrator v0.1.18 (`math-interpret/8`), not the earlier `/7`. In one blind run on the same 298 held-out passages
+(Q4_K_M for the tuned models):
+
+| | wrong | omits | natural (1-3) | too long |
+|---|---|---|---|---|
+| untuned Gemma-4-26B-A4B-it | 10% | 14% | 2.41 | 8% |
+| Gemma-4-E4B round 6 | 12% | 8% | 2.43 | 6% |
+| **26B-A4B round 6 (this model)** | **4%** | 11% | **2.63** | **2%** |
+| DeepSeek (the teacher) | 3% | 9% | 2.60 | 4% |
+
+It is level with the teacher on wrong readings (4% v 3%, p = 0.45). The checker accepts its first answer for 98.3% of passages (untuned 91.0%).
+"""
+
 EXTRA = {  # per size: stock-wrong, form gate stock/tuned, adapter dir, GGUF files, repo slug, human name, speed note
     "e2b": dict(slug="e2b", human="Gemma-4-E2B-it", stock="41%", gate="91.3% / 100%", adapter="adapter-e2b",
                 q8="gemma-4-E2B-rnmath-Q8_0.gguf", q4="gemma-4-E2B-rnmath-Q4_K_M-imat.gguf", q4wrong="13%",
@@ -49,8 +64,9 @@ EXTRA = {  # per size: stock-wrong, form gate stock/tuned, adapter dir, GGUF fil
                 note=E4B_NOTE,
                 speed="On CPU alone (Q4_K_M, one request) about 18.5 tokens/s, 23.3 with the MTP drafter.",
                 mm="mmproj-gemma-4-E4B-it-BF16.gguf"),
-    "26b-a4b": dict(slug="26b-a4b", human="Gemma-4-26B-A4B-it", stock="8%", gate="97.2% / 100%", adapter="adapter-26b",
-                    q8="gemma-4-26B-A4B-rnmath-Q8_0.gguf", q4="gemma-4-26B-A4B-rnmath-Q4_K_M-imat.gguf", q4wrong="3%",
+    "26b-a4b": dict(slug="26b-a4b", human="Gemma-4-26B-A4B-it", stock="10%", gate="91.0% / 98.0%", adapter="adapter-26b-r6",
+                    q8="gemma-4-26B-A4B-rnmath-r6-Q8_0.gguf", q4="gemma-4-26B-A4B-rnmath-r6-Q4_K_M-imat.gguf", q4wrong="4%",
+                    note=B26_NOTE,
                     speed="Q4_K_M on an integrated GPU (Vulkan): about 26 tokens/s for one request, 30.6 with the MTP drafter.",
                     mm="mmproj-gemma-4-26B-A4B-it-BF16.gguf"),
 }

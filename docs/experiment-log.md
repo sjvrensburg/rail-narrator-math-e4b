@@ -793,3 +793,25 @@ Paired "wrong": 26B r6 vs stock 6 vs 22 (p = 0.004), vs E4B r6 6 vs 29 (p < 0.00
 DeepSeek 61, E4B r6 30, 26B r6 27, stock 20. **Reading:** the 26B closes the gap that `/8` opened for the E4B: level with the teacher on wrong
 readings, as short and more natural. (This run's E4B scores 12% wrong against 9% in the earlier run: judges differ between runs; only compare inside one.)
 Not uploaded (needs the operator's approval); card draft in `artifacts/release-r6-26b`.
+
+### 26B round 6 vs DeepSeek: where the errors are (2026-12-10, no new spend)
+
+13 "wrong" for the 26B against 9 for DeepSeek on 298 passages (p = 0.45); only 3 are wrong for both. The 26B's 10 own errors: 4 misread notation
+(H^n_rho as "rho-th iteration", R^d x R^m as "plus", a dropped minus sign and ">" as "at least", a contrast merged), 3 context borrowed or invented
+(P read as "perimeter", an imported claim, "times phi one"), 3 over-committed literal readings of dense display equations (an absolute value on
+the wrong side, a lost Pi(dr) weighting, a lost 1/n), where DeepSeek describes the structure and is rated "minor". DeepSeek's own errors are local
+slips (a prime read as "zero", an inverted p_min, invented words). Seven of the 13 come from three papers with garbled text layers.
+
+**Formula LaTeX does not explain it.** 102 of 298 passages carry the formula model's LaTeX (34%, mostly display equations). Wrong rate with / without:
+26B 5.9% / 3.6%, DeepSeek 4.9% / 2.0%, E4B 14.7% / 10.7%, none significant (Fisher p 0.28-0.38). In 6 of the 13 the correct LaTeX was in the prompt
+(`- \mathrm{div} b_n` with its minus; `y E_i x_i`; `\frac{1}{n^2}`) and the model misread it anyway. These are reading failures, not missing input.
+Training rows: 11,176 of 30,495 had LaTeX.
+
+**Recommendations** (none run; each needs new teacher spend or training, so each needs the operator's go-ahead):
+1. Teacher guidance for dense or garbled passages: prefer a structural description ("the inequality bounds ... by ...") to a literal read when the
+   text layer is garbled or the display equation is long; never import a claim from the context; name a symbol's relation exactly (E_i) or leave it out.
+   This is what DeepSeek does when it is "minor" instead of "wrong".
+2. Keep the 26B-A4B as the quality tier. More LaTeX in training would not close the gap; the model's reading of dense expressions is the limit.
+3. For the E4B, the same guidance on a re-generation of the display-equation rows only (1,316 of 34,150 passages have LaTeX display equations) is the
+   cheap test, not a full run.
+4. Judge notes: single judge per batch, so one disagreement moves a count; treat differences under ~2x as noise at n = 298.
